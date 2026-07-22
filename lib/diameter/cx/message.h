@@ -43,6 +43,9 @@ extern struct dict_object *ogs_diam_cx_cmd_lia;
 
 extern struct dict_object *ogs_diam_cx_public_identity;
 extern struct dict_object *ogs_diam_cx_server_name;
+extern struct dict_object *ogs_diam_cx_server_capabilities;
+extern struct dict_object *ogs_diam_cx_mandatory_capability;
+extern struct dict_object *ogs_diam_cx_optional_capability;
 
 extern struct dict_object *ogs_diam_cx_sip_number_auth_items;
 extern struct dict_object *ogs_diam_cx_sip_item_number;

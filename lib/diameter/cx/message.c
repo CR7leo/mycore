@@ -39,6 +39,10 @@ struct dict_object *ogs_diam_cx_cmd_lia = NULL;
 struct dict_object *ogs_diam_cx_public_identity = NULL;
 struct dict_object *ogs_diam_cx_server_name = NULL;
 
+struct dict_object *ogs_diam_cx_server_capabilities = NULL;
+struct dict_object *ogs_diam_cx_mandatory_capability = NULL;
+struct dict_object *ogs_diam_cx_optional_capability = NULL;
+
 struct dict_object *ogs_diam_cx_sip_number_auth_items = NULL;
 struct dict_object *ogs_diam_cx_sip_item_number = NULL;
 struct dict_object *ogs_diam_cx_sip_auth_data_item = NULL;
@@ -171,6 +175,12 @@ int ogs_diam_cx_init(void)
             "Public-Identity", &ogs_diam_cx_public_identity);
     CHECK_dict_search(DICT_AVP, AVP_BY_NAME_ALL_VENDORS,
             "Server-Name", &ogs_diam_cx_server_name);
+    CHECK_dict_search(DICT_AVP, AVP_BY_NAME_ALL_VENDORS,
+            "Server-Capabilities", &ogs_diam_cx_server_capabilities);
+    CHECK_dict_search(DICT_AVP, AVP_BY_NAME_ALL_VENDORS,
+            "Mandatory-Capability", &ogs_diam_cx_mandatory_capability);
+    CHECK_dict_search(DICT_AVP, AVP_BY_NAME_ALL_VENDORS,
+            "Optional-Capability", &ogs_diam_cx_optional_capability);
 
     CHECK_dict_search(DICT_AVP, AVP_BY_NAME_ALL_VENDORS,
             "SIP-Number-Auth-Items", &ogs_diam_cx_sip_number_auth_items);

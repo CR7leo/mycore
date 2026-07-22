@@ -304,6 +304,72 @@ static int hss_ogs_diam_cx_uar_cb(struct msg **msg, struct avp *avp,
             }
         }
 
+        /* Set the Server-Capabilities AVP */
+        {
+            struct avp *server_capabilities_avp = NULL;
+            struct avp *capability_avp = NULL;
+
+            ret = fd_msg_avp_new(ogs_diam_cx_server_capabilities, 0,
+                    &server_capabilities_avp);
+            if (ret != 0) {
+                ogs_error("Failed to create Server-Capabilities AVP");
+                error_occurred = 1;
+                goto out;
+            }
+
+            ret = fd_msg_avp_new(ogs_diam_cx_mandatory_capability, 0,
+                    &capability_avp);
+            if (ret != 0) {
+                ogs_error("Failed to create Mandatory-Capability AVP");
+                error_occurred = 1;
+                goto out;
+            }
+            val.u32 = 1;
+            ret = fd_msg_avp_setvalue(capability_avp, &val);
+            if (ret != 0) {
+                ogs_error("Failed to set Mandatory-Capability value");
+                error_occurred = 1;
+                goto out;
+            }
+            ret = fd_msg_avp_add(server_capabilities_avp,
+                    MSG_BRW_LAST_CHILD, capability_avp);
+            if (ret != 0) {
+                ogs_error("Failed to add Mandatory-Capability AVP");
+                error_occurred = 1;
+                goto out;
+            }
+
+            ret = fd_msg_avp_new(ogs_diam_cx_optional_capability, 0,
+                    &capability_avp);
+            if (ret != 0) {
+                ogs_error("Failed to create Optional-Capability AVP");
+                error_occurred = 1;
+                goto out;
+            }
+            val.u32 = 1;
+            ret = fd_msg_avp_setvalue(capability_avp, &val);
+            if (ret != 0) {
+                ogs_error("Failed to set Optional-Capability value");
+                error_occurred = 1;
+                goto out;
+            }
+            ret = fd_msg_avp_add(server_capabilities_avp,
+                    MSG_BRW_LAST_CHILD, capability_avp);
+            if (ret != 0) {
+                ogs_error("Failed to add Optional-Capability AVP");
+                error_occurred = 1;
+                goto out;
+            }
+
+            ret = fd_msg_avp_add(ans, MSG_BRW_LAST_CHILD,
+                    server_capabilities_avp);
+            if (ret != 0) {
+                ogs_error("Failed to add Server-Capabilities AVP");
+                error_occurred = 1;
+                goto out;
+            }
+        }
+
         /* Send the answer */
         ret = fd_msg_send(msg, NULL, NULL);
         if (ret != 0) {
@@ -1629,6 +1695,72 @@ static int hss_ogs_diam_cx_lir_cb(struct msg **msg, struct avp *avp,
             ogs_error("Failed to add Server-Name AVP");
             error_occurred = 1;
             goto out;
+        }
+
+        /* Set the Server-Capabilities AVP */
+        {
+            struct avp *server_capabilities_avp = NULL;
+            struct avp *capability_avp = NULL;
+
+            ret = fd_msg_avp_new(ogs_diam_cx_server_capabilities, 0,
+                    &server_capabilities_avp);
+            if (ret != 0) {
+                ogs_error("Failed to create Server-Capabilities AVP");
+                error_occurred = 1;
+                goto out;
+            }
+
+            ret = fd_msg_avp_new(ogs_diam_cx_mandatory_capability, 0,
+                    &capability_avp);
+            if (ret != 0) {
+                ogs_error("Failed to create Mandatory-Capability AVP");
+                error_occurred = 1;
+                goto out;
+            }
+            val.u32 = 1;
+            ret = fd_msg_avp_setvalue(capability_avp, &val);
+            if (ret != 0) {
+                ogs_error("Failed to set Mandatory-Capability value");
+                error_occurred = 1;
+                goto out;
+            }
+            ret = fd_msg_avp_add(server_capabilities_avp,
+                    MSG_BRW_LAST_CHILD, capability_avp);
+            if (ret != 0) {
+                ogs_error("Failed to add Mandatory-Capability AVP");
+                error_occurred = 1;
+                goto out;
+            }
+
+            ret = fd_msg_avp_new(ogs_diam_cx_optional_capability, 0,
+                    &capability_avp);
+            if (ret != 0) {
+                ogs_error("Failed to create Optional-Capability AVP");
+                error_occurred = 1;
+                goto out;
+            }
+            val.u32 = 1;
+            ret = fd_msg_avp_setvalue(capability_avp, &val);
+            if (ret != 0) {
+                ogs_error("Failed to set Optional-Capability value");
+                error_occurred = 1;
+                goto out;
+            }
+            ret = fd_msg_avp_add(server_capabilities_avp,
+                    MSG_BRW_LAST_CHILD, capability_avp);
+            if (ret != 0) {
+                ogs_error("Failed to add Optional-Capability AVP");
+                error_occurred = 1;
+                goto out;
+            }
+
+            ret = fd_msg_avp_add(ans, MSG_BRW_LAST_CHILD,
+                    server_capabilities_avp);
+            if (ret != 0) {
+                ogs_error("Failed to add Server-Capabilities AVP");
+                error_occurred = 1;
+                goto out;
+            }
         }
 
         /* Send the answer */

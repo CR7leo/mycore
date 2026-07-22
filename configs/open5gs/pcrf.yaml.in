@@ -15,6 +15,17 @@ pcrf:
       - address: 127.0.0.9
         port: 9090
 
+  # EPC S9 Local Breakout roaming. A PCRF automatically acts as H-PCRF for
+  # local IMSIs and V-PCRF for IMSIs matching an external home_route.
+#  s9:
+#    local_imsi_prefix: "00101"
+#    request_timeout: 5
+#    max_sessions: 4096
+#    home_route:
+#      - imsi_prefix: "00202"
+#        host: pcrf.epc.mnc002.mcc002.3gppnetwork.org
+#        realm: epc.mnc002.mcc002.3gppnetwork.org
+
 ################################################################################
 # PCRF Policy Configuration: SUPI Range Based Policies
 ################################################################################

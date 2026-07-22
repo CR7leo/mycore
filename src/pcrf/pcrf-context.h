@@ -25,6 +25,7 @@
 #include "ogs-dbi.h"
 #include "ogs-app.h"
 #include "metrics.h"
+#include "pcrf-s9.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -46,6 +47,8 @@ typedef struct pcrf_context_s {
 
     ogs_hash_t          *ip_hash; /* hash table for Gx Frame IPv4/IPv6 */
     ogs_thread_mutex_t  hash_lock;
+
+    pcrf_s9_config_t    s9;
 } pcrf_context_t;
 
 void pcrf_context_init(void);

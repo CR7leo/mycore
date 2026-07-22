@@ -43,6 +43,8 @@ void pcrf_context_init(void)
     /* Initialize PCRF context */
     memset(&self, 0, sizeof(pcrf_context_t));
     self.diam_config = &g_diam_conf;
+    self.s9.request_timeout = 5;
+    self.s9.max_sessions = PCRF_S9_MAX_SESSIONS;
 
     ogs_log_install_domain(&__ogs_diam_domain, "diam", ogs_core()->log.level);
     ogs_log_install_domain(&__ogs_dbi_domain, "dbi", ogs_core()->log.level);
@@ -89,6 +91,64 @@ static int pcrf_context_validation(void)
         return OGS_ERROR;
     }
 
+    if (pcrf_s9_enabled(&self.s9)) {
+        if (!self.s9.local_imsi_prefix[0] || !self.s9.request_timeout ||
+                !self.s9.max_sessions) {
+            ogs_error("pcrf.s9 requires local_imsi_prefix, request_timeout and max_sessions");
+            return OGS_ERROR;
+        }
+    }
+
+    return OGS_OK;
+}
+
+static int pcrf_s9_parse_config(ogs_yaml_iter_t *parent)
+{
+    ogs_yaml_iter_t iter;
+
+    ogs_yaml_iter_recurse(parent, &iter);
+    while (ogs_yaml_iter_next(&iter)) {
+        const char *key = ogs_yaml_iter_key(&iter);
+        if (!strcmp(key, "local_imsi_prefix")) {
+            const char *value = ogs_yaml_iter_value(&iter);
+            if (!value || strlen(value) > 15) return OGS_ERROR;
+            ogs_snprintf(self.s9.local_imsi_prefix,
+                    sizeof(self.s9.local_imsi_prefix), "%s", value);
+        } else if (!strcmp(key, "request_timeout")) {
+            const char *value = ogs_yaml_iter_value(&iter);
+            self.s9.request_timeout = value ? atoi(value) : 0;
+        } else if (!strcmp(key, "max_sessions")) {
+            const char *value = ogs_yaml_iter_value(&iter);
+            self.s9.max_sessions = value ? atoi(value) : 0;
+        } else if (!strcmp(key, "home_route")) {
+            ogs_yaml_iter_t array, item;
+            ogs_yaml_iter_recurse(&iter, &array);
+            do {
+                pcrf_s9_home_route_t *route;
+                if (self.s9.num_home_routes >= PCRF_S9_MAX_HOME_ROUTES)
+                    return OGS_ERROR;
+                OGS_YAML_ARRAY_NEXT(&array, &item);
+                route = &self.s9.home_routes[self.s9.num_home_routes];
+                while (ogs_yaml_iter_next(&item)) {
+                    const char *route_key = ogs_yaml_iter_key(&item);
+                    const char *route_value = ogs_yaml_iter_value(&item);
+                    if (!strcmp(route_key, "imsi_prefix")) {
+                        if (!route_value || strlen(route_value) > 15)
+                            return OGS_ERROR;
+                        ogs_snprintf(route->imsi_prefix,
+                                sizeof(route->imsi_prefix), "%s", route_value);
+                    } else if (!strcmp(route_key, "host")) {
+                        route->host = route_value;
+                    } else if (!strcmp(route_key, "realm")) {
+                        route->realm = route_value;
+                    } else return OGS_ERROR;
+                }
+                if (!route->imsi_prefix[0] || !route->host || !route->realm)
+                    return OGS_ERROR;
+                self.s9.num_home_routes++;
+            } while (ogs_yaml_iter_type(&array) == YAML_SEQUENCE_NODE);
+        } else return OGS_ERROR;
+    }
     return OGS_OK;
 }
 
@@ -367,6 +427,12 @@ int pcrf_context_parse_config(void)
                     if (v) self.diam_config->stats.interval_sec = atoi(v);
                 } else if (!strcmp(pcrf_key, "metrics")) {
                     /* handle config in metrics library */
+                } else if (!strcmp(pcrf_key, "s9")) {
+                    rv = pcrf_s9_parse_config(&pcrf_iter);
+                    if (rv != OGS_OK) {
+                        ogs_error("invalid pcrf.s9 configuration");
+                        return rv;
+                    }
                 } else if (!strcmp(pcrf_key, OGS_POLICY_STRING)) {
                     rv = parse_policy_conf(&pcrf_iter);
                     if (rv != OGS_OK) {

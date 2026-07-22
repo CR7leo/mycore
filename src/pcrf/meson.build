@@ -20,10 +20,14 @@ libpcrf_sources = files('''
     pcrf-fd-path.h
     pcrf-event.h
     pcrf-sm.h
+    pcrf-s9.h
+    pcrf-s9-session.h
     metrics.h
 
     pcrf-init.c
     pcrf-context.c
+    pcrf-s9.c
+    pcrf-s9-session.c
     pcrf-event.c
     pcrf-sm.c
 

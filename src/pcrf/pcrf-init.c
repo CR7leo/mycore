@@ -57,6 +57,9 @@ int pcrf_initialize(void)
         if (rv != OGS_OK) return rv;
     }
 
+    rv = pcrf_s9_init(&pcrf_self()->s9);
+    if (rv != OGS_OK) return rv;
+
     rv = pcrf_fd_init();
     if (rv != OGS_OK) return OGS_ERROR;
 
@@ -77,6 +80,7 @@ void pcrf_terminate(void)
     ogs_metrics_context_close(ogs_metrics_self());
 
     pcrf_fd_final();
+    pcrf_s9_final(&pcrf_self()->s9);
 
     if (ogs_app()->db_uri) {
         ogs_dbi_final();
