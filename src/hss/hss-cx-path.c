@@ -45,7 +45,13 @@ static bool hss_cx_user_name_to_bcd(
 
     bcd[0] = '\0';
 
-    for (i = 0; user_name[i]; i++) {
+    /*
+     * An IMSI-based IMPI is commonly encoded as
+     * <IMSI>@ims.mnc<MNC>.mcc<MCC>.3gppnetwork.org.  Only the local
+     * part identifies the subscriber; digits in the realm must not be
+     * appended to the IMSI.
+     */
+    for (i = 0; user_name[i] && user_name[i] != '@'; i++) {
         if (user_name[i] >= '0' && user_name[i] <= '9') {
             if (j + 1 >= bcd_len)
                 return false;

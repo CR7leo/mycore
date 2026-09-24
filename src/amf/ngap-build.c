@@ -2449,7 +2449,9 @@ ogs_pkbuf_t *ngap_build_path_switch_ack(amf_ue_t *amf_ue)
         ie->value.present =
             NGAP_PathSwitchRequestAcknowledgeIEs__value_PR_UESecurityCapabilities;
 
-        UESecurityCapabilities = &ie->value.choice.UESecurityCapabilities;
+        UESecurityCapabilities = CALLOC(1, sizeof(*UESecurityCapabilities));
+        ogs_assert(UESecurityCapabilities);
+        ie->value.choice.UESecurityCapabilities = UESecurityCapabilities;
 
         UESecurityCapabilities->nRencryptionAlgorithms.size = 2;
         UESecurityCapabilities->nRencryptionAlgorithms.buf =

@@ -1,10 +1,10 @@
 # Build Open5GS from the local checkout.  Invoke from this directory:
-#   docker build -f Dockerfile.local -t open5gs:local .
+#   docker build -t open5gs:local .
 #
 # The Prometheus subproject must already exist locally.  Populate it once with:
 #   meson subprojects download prometheus-client-c
 
-ARG UBUNTU_VERSION=22.04
+ARG UBUNTU_VERSION=24.04
 
 FROM ubuntu:${UBUNTU_VERSION} AS builder
 
@@ -64,22 +64,32 @@ FROM ubuntu:${UBUNTU_VERSION} AS runtime
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && \
+    install_any() { \
+        for package in "$@"; do \
+            if apt-cache show "$package" > /dev/null 2>&1; then \
+                apt-get install -y --no-install-recommends "$package"; \
+                return 0; \
+            fi; \
+        done; \
+        echo "No supported package found: $*" >&2; \
+        return 1; \
+    }; \
     apt-get install -y --no-install-recommends \
         ca-certificates \
         iproute2 \
         libbson-1.0-0 \
-        libcurl3-gnutls \
         libgcrypt20 \
-        libgnutls30 \
-        libmicrohttpd12 \
         libmongoc-1.0-0 \
         libnghttp2-14 \
-        libssl3 \
         libsctp1 \
         libtalloc2 \
-        libtins4.0 \
         libyaml-0-2 \
         netbase && \
+    install_any libcurl3t64-gnutls libcurl3-gnutls && \
+    install_any libgnutls30t64 libgnutls30 && \
+    install_any libmicrohttpd12t64 libmicrohttpd12 && \
+    install_any libssl3t64 libssl3 && \
+    install_any libtins4.5 libtins4.0 && \
     if apt-cache show libidn12 > /dev/null 2>&1; then \
         apt-get install -y --no-install-recommends libidn12; \
     fi && \
