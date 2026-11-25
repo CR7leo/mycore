@@ -168,6 +168,7 @@ int esm_handle_pdn_connectivity_request(
     }
 
     if (security_protected_required) {
+        sess->esm_information_create_action = create_action;
         CLEAR_BEARER_TIMER(bearer->t3489);
         r = nas_eps_send_esm_information_request(bearer);
         ogs_expect(r == OGS_OK);
@@ -220,7 +221,7 @@ int esm_handle_information_response(
         enb_ue_t *enb_ue, mme_sess_t *sess,
         ogs_nas_eps_esm_information_response_t *rsp)
 {
-    int r;
+    int r, create_action;
     mme_ue_t *mme_ue = NULL;
 
     ogs_assert(rsp);
@@ -234,6 +235,14 @@ int esm_handle_information_response(
         ogs_warn("UE(mme-ue) context has already been removed");
         return OGS_NOTFOUND;
     }
+
+    create_action = sess->esm_information_create_action;
+    if (create_action != OGS_GTP_CREATE_IN_ATTACH_REQUEST &&
+        create_action != OGS_GTP_CREATE_IN_UPLINK_NAS_TRANSPORT) {
+        ogs_warn("No pending PDN information exchange [PTI:%u]", sess->pti);
+        return OGS_NOTFOUND;
+    }
+    sess->esm_information_create_action = 0;
 
     if (rsp->presencemask &
             OGS_NAS_EPS_ESM_INFORMATION_RESPONSE_ACCESS_POINT_NAME_PRESENT) {
@@ -271,7 +280,7 @@ int esm_handle_information_response(
                     sess->ue_request_type.type, sess->session->session_type);
                 r = nas_eps_send_pdn_connectivity_reject(
                         sess, OGS_NAS_ESM_CAUSE_UNKNOWN_PDN_TYPE,
-                        OGS_GTP_CREATE_IN_ATTACH_REQUEST);
+                        create_action);
                 ogs_expect(r == OGS_OK);
                 ogs_assert(r != OGS_ERROR);
                 return OGS_ERROR;
@@ -281,7 +290,8 @@ int esm_handle_information_response(
             ogs_assert_if_reached();
         }
 
-        if (SESSION_CONTEXT_IS_AVAILABLE(mme_ue)) {
+        if (create_action == OGS_GTP_CREATE_IN_ATTACH_REQUEST &&
+            SESSION_CONTEXT_IS_AVAILABLE(mme_ue)) {
             mme_csmap_t *csmap = mme_csmap_find_by_tai(&mme_ue->tai);
             mme_ue->csmap = csmap;
 
@@ -300,7 +310,7 @@ int esm_handle_information_response(
         } else {
             ogs_assert(OGS_OK ==
                 mme_gtp_send_create_session_request(
-                    enb_ue, sess, OGS_GTP_CREATE_IN_ATTACH_REQUEST));
+                    enb_ue, sess, create_action));
         }
     } else {
         if (rsp->access_point_name.length)
@@ -310,7 +320,7 @@ int esm_handle_information_response(
 
         r = nas_eps_send_pdn_connectivity_reject(
                 sess, OGS_NAS_ESM_CAUSE_MISSING_OR_UNKNOWN_APN,
-                OGS_GTP_CREATE_IN_ATTACH_REQUEST);
+                create_action);
         ogs_expect(r == OGS_OK);
         ogs_assert(r != OGS_ERROR);
         return OGS_ERROR;

@@ -18,6 +18,10 @@
  */
 
 #include "ngap-path.h"
+#include "n26-target-context.h"
+#include "n26-target-ingress.h"
+#include "n26-mapped.h"
+#include "n26-target-coordinator.h"
 
 static amf_context_t self;
 
@@ -48,6 +52,8 @@ void amf_context_init(void)
 
     /* Initialize AMF context */
     memset(&self, 0, sizeof(amf_context_t));
+    amf_n26_target_coordinator_init();
+    amf_n26_nr_init();
 
     ogs_log_install_domain(&__ogs_sctp_domain, "sctp", ogs_core()->log.level);
     ogs_log_install_domain(&__ogs_ngap_domain, "ngap", ogs_core()->log.level);
@@ -90,6 +96,8 @@ void amf_context_init(void)
 void amf_context_final(void)
 {
     ogs_assert(context_initialized == 1);
+    amf_n26_target_coordinator_final();
+    amf_n26_nr_final();
 
     amf_gnb_remove_all();
     amf_ue_remove_all();
@@ -1077,6 +1085,10 @@ int amf_context_parse_config(void)
                     /* handle config in sbi library */
                 } else if (!strcmp(amf_key, "discovery")) {
                     /* handle config in sbi library */
+                } else if (!strcmp(amf_key, "n26")) {
+                    /* Parsed by ogs_n26_open(). */
+                } else if (!strcmp(amf_key, "n26_target_smf")) {
+                    if(amf_n26_target_parse_smf_routes(&amf_iter)!=OGS_OK)return OGS_ERROR;
                 } else if (!strcmp(amf_key, "metrics")) {
                     /* handle config in metrics library */
                 } else
@@ -1480,7 +1492,10 @@ ran_ue_t *ran_ue_find(uint32_t index)
 
 ran_ue_t *ran_ue_find_by_amf_ue_ngap_id(uint64_t amf_ue_ngap_id)
 {
-    return ran_ue_find(amf_ue_ngap_id);
+    ran_ue_t *ran;
+    uint32_t index=(amf_ue_ngap_id&(UINT64_C(1)<<39)) ? (uint32_t)(amf_ue_ngap_id&UINT16_MAX) : (uint32_t)amf_ue_ngap_id;
+    ran=ran_ue_find(index);
+    return ran && ran->amf_ue_ngap_id==amf_ue_ngap_id ? ran : NULL;
 }
 
 ran_ue_t *ran_ue_find_by_id(ogs_pool_id_t id)
@@ -1707,6 +1722,24 @@ void amf_ue_remove(amf_ue_t *amf_ue)
     int i;
 
     ogs_assert(amf_ue);
+    if(!amf_n26_target_coordinator_removable(amf_ue))return;
+    if(!amf_n26_nr_removable(amf_ue))return;
+    if (amf_ue->n26_context) ogs_pkbuf_free(amf_ue->n26_context);
+    if (amf_ue->n26_mapped) {
+        amf_n26_mapped_free(amf_ue->n26_mapped);
+        amf_ue->n26_mapped=NULL;
+    }
+    if (amf_ue->n26_target) amf_n26_target_context_free(amf_ue->n26_target);
+    if (amf_ue->n26_ingress) {
+        amf_n26_target_ingress_free(amf_ue->n26_ingress);
+        amf_ue->n26_ingress=NULL;
+    }
+    if(amf_ue->n26_coordinator) {
+        amf_n26_target_coordinator_free(amf_ue->n26_coordinator);
+        amf_ue->n26_coordinator=NULL;
+    }
+    if (amf_ue->n26_nr_container) ogs_pkbuf_free(amf_ue->n26_nr_container);
+    if (amf_ue->n26_nr_timer) ogs_timer_delete(amf_ue->n26_nr_timer);
 
     ogs_list_remove(&self.amf_ue_list, amf_ue);
 
@@ -2463,6 +2496,11 @@ void source_ue_deassociate_target_ue(ran_ue_t *ran_ue)
     }
 }
 
+unsigned amf_sess_available(void)
+{
+    return ogs_pool_avail(&amf_sess_pool);
+}
+
 amf_sess_t *amf_sess_add(amf_ue_t *amf_ue, uint8_t psi)
 {
     amf_sess_t *sess = NULL;
@@ -2477,6 +2515,7 @@ amf_sess_t *amf_sess_add(amf_ue_t *amf_ue, uint8_t psi)
 
     sess->amf_ue_id = amf_ue->id;
     sess->psi = psi;
+    amf_ue->lost_pdu_session_mask &= ~(1u << psi);
 
     sess->s_nssai.sst = 0;
     sess->s_nssai.sd.v = OGS_S_NSSAI_NO_SD_VALUE;
@@ -2496,6 +2535,11 @@ void amf_sess_remove(amf_sess_t *sess)
     amf_ue_t *amf_ue = NULL;
 
     ogs_assert(sess);
+    sess->access_closing = true;
+    if(!amf_n26_nr_session_removable(sess)){sess->access_closing=false;return;}
+    if (sess->n26_pdn) ogs_free(sess->n26_pdn);
+    if (sess->n26_eps_pdn) ogs_pkbuf_free(sess->n26_eps_pdn);
+    if (sess->n26_reverse_ref) ogs_free(sess->n26_reverse_ref);
 
     amf_ue = amf_ue_find_by_id(sess->amf_ue_id);
     if (amf_ue)

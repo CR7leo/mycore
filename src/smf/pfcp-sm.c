@@ -18,6 +18,8 @@
  */
 
 #include "sbi-path.h"
+#include "n26.h"
+#include "n26-visited.h"
 #include "pfcp-path.h"
 #include "local-path.h"
 
@@ -296,6 +298,7 @@ void smf_pfcp_state_associated(ogs_fsm_t *s, smf_event_t *e)
                     &message->pfcp_association_setup_response);
             break;
         case OGS_PFCP_SESSION_ESTABLISHMENT_RESPONSE_TYPE:
+            if(smf_n26_visited_pfcp(sess,xact,message))break;
             if (!message->h.seid_presence) ogs_error("No SEID");
 
             if (!sess) {
@@ -320,8 +323,13 @@ void smf_pfcp_state_associated(ogs_fsm_t *s, smf_event_t *e)
             break;
 
         case OGS_PFCP_SESSION_MODIFICATION_RESPONSE_TYPE:
+            if(smf_n26_visited_pfcp(sess,xact,message))break;
             if (!message->h.seid_presence) ogs_error("No SEID");
 
+            if (sess && (xact->modify_flags & OGS_PFCP_MODIFY_N26)) {
+                smf_n26_pfcp_done(sess, xact, &message->pfcp_session_modification_response);
+                break;
+            }
             if (xact->epc)
                 smf_epc_n4_handle_session_modification_response(
                     sess, xact, e->gtp2_message,
@@ -332,7 +340,12 @@ void smf_pfcp_state_associated(ogs_fsm_t *s, smf_event_t *e)
             break;
 
         case OGS_PFCP_SESSION_DELETION_RESPONSE_TYPE:
+            if(smf_n26_visited_pfcp(sess,xact,message))break;
             if (!message->h.seid_presence) ogs_error("No SEID");
+            if (sess && xact->delete_trigger == OGS_PFCP_DELETE_TRIGGER_N26_VSMF_ONLY) {
+                smf_n26_hr_delete_done(sess, xact, &message->pfcp_session_deletion_response);
+                break;
+            }
 
             if (!sess) {
                 ogs_gtp_xact_t *gtp_xact =

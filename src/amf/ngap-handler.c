@@ -21,6 +21,9 @@
 #include "ngap-path.h"
 #include "sbi-path.h"
 #include "nas-path.h"
+#include "access.h"
+#include "n26.h"
+#include "n26-target-coordinator.h"
 
 static bool maximum_number_of_gnbs_is_reached(void)
 {
@@ -1946,6 +1949,16 @@ void ngap_handle_ue_context_release_complete(
         return;
     }
 
+    if(ran_ue->ue_ctx_rel_action==NGAP_UE_CTX_REL_N26_TARGET_CANCEL) {
+        if(RAN_UE_NGAP_ID && *RAN_UE_NGAP_ID==ran_ue->ran_ue_ngap_id && ran_ue->gnb_id==gnb->id)
+            amf_n26_target_coordinator_ran_released(ran_ue,true);
+        return;
+    }
+    if(ran_ue->ue_ctx_rel_action==NGAP_UE_CTX_REL_N26_SOURCE_COMPLETE) {
+        if(RAN_UE_NGAP_ID && *RAN_UE_NGAP_ID==ran_ue->ran_ue_ngap_id && ran_ue->gnb_id==gnb->id)
+            amf_n26_nr_source_ran_complete(ran_ue);
+        return;
+    }
     ngap_handle_ue_context_release_action(ran_ue);
 }
 
@@ -1973,12 +1986,18 @@ void ngap_handle_ue_context_release_action(ran_ue_t *ran_ue)
          * Therefore, before removing `ran_ue`, all Timers must be stopped
          * to prevent retransmission of NAS messages.
          */
-        CLEAR_AMF_UE_ALL_TIMERS(amf_ue);
+        if (amf_ue->ran_ue_id == ran_ue->id)
+            CLEAR_AMF_UE_ALL_TIMERS(amf_ue);
     }
 
     switch (ran_ue->ue_ctx_rel_action) {
+    case NGAP_UE_CTX_REL_N26_TARGET_CANCEL:
+        amf_n26_target_coordinator_ran_released(ran_ue,false);break;
+    case NGAP_UE_CTX_REL_N26_SOURCE_COMPLETE:
+        amf_n26_nr_source_ran_timeout(ran_ue);break;
     case NGAP_UE_CTX_REL_NG_CONTEXT_REMOVE:
         ogs_debug("    Action: NG context remove");
+        amf_access_release(ran_ue);
         ran_ue_remove(ran_ue);
         break;
     case NGAP_UE_CTX_REL_NG_REMOVE_AND_UNLINK:
@@ -3486,6 +3505,14 @@ void ngap_handle_handover_required(
         return;
     }
 
+    if (*HandoverType==NGAP_HandoverType_fivegs_to_eps && TargetID->present==NGAP_TargetID_PR_targeteNB_ID) {
+        if(amf_n26_nr_handover_required(source_ue,TargetID,Cause,SourceToTarget_TransparentContainer)!=OGS_OK) {
+            NGAP_Cause_t failure={0}; failure.present=NGAP_Cause_PR_radioNetwork;
+            failure.choice.radioNetwork=NGAP_CauseRadioNetwork_ho_failure_in_target_5GC_ngran_node_or_target_system;
+            ngap_send_handover_preparation_failure(source_ue,&failure);
+        }
+        return;
+    }
     if (TargetID->present != NGAP_TargetID_PR_targetRANNodeID) {
         ogs_error("Not implemented TargetID[%d]", TargetID->present);
         r = ngap_send_error_indication2(source_ue,
@@ -3858,6 +3885,11 @@ void ngap_handle_handover_request_ack(
         return;
     }
 
+    amf_ue=amf_ue_find_by_id(target_ue->amf_ue_id);
+    if(amf_ue && amf_ue->n26_coordinator) {
+        amf_n26_target_coordinator_ack(amf_ue,gnb,HandoverRequestAcknowledge);
+        return;
+    }
     target_ue->ran_ue_ngap_id = *RAN_UE_NGAP_ID;
 
     source_ue = ran_ue_find_by_id(target_ue->source_ue_id);
@@ -4076,6 +4108,17 @@ void ngap_handle_handover_failure(
         return;
     }
 
+    {
+        amf_ue_t *owner=amf_ue_find_by_id(target_ue->amf_ue_id);
+        if(owner && owner->n26_coordinator && target_ue->gnb_id==gnb->id) {
+            if(!Cause || (Cause->present!=NGAP_Cause_PR_radioNetwork &&
+                Cause->present!=NGAP_Cause_PR_transport && Cause->present!=NGAP_Cause_PR_protocol &&
+                Cause->present!=NGAP_Cause_PR_misc)) {
+                ogs_error("Missing/invalid target HandoverFailure Cause; preparation retained");return;
+            }
+            amf_n26_target_coordinator_ran_failure(owner);return;
+        }
+    }
     source_ue = ran_ue_find_by_id(target_ue->source_ue_id);
     if (!source_ue) {
         ogs_error("Cannot find Source-UE Context [%lld]",
@@ -4514,6 +4557,11 @@ void ngap_handle_handover_notification(
         return;
     }
 
+    amf_ue=amf_ue_find_by_id(target_ue->amf_ue_id);
+    if(amf_ue && amf_ue->n26_coordinator) {
+        amf_n26_target_coordinator_notify(amf_ue,gnb,HandoverNotify);
+        return;
+    }
     source_ue = ran_ue_find_by_id(target_ue->source_ue_id);
     if (!source_ue) {
         ogs_error("Cannot find Source-UE Context [%lld]",

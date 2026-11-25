@@ -82,6 +82,27 @@ void pcf_sm_state_operational(ogs_fsm_t *s, pcf_event_t *e)
         switch (service_name_id) {
         case OpenAPI_service_name_npcf_smpolicycontrol:
             if (!message->h.resource.component[1]) {
+                if (sess->notification_uri) {
+                    OpenAPI_sm_policy_context_data_t *context = message->SmPolicyContextData;
+                    const char *dnn = sess->full_dnn ? sess->full_dnn : sess->dnn;
+                    bool same_pdn = context && context->notification_uri && context->dnn &&
+                        context->slice_info && context->ipv4_address && sess->ipv4addr_string &&
+                        !strcmp(context->dnn, dnn) &&
+                        context->pdu_session_type == sess->pdu_session_type &&
+                        context->slice_info->sst == sess->s_nssai.sst &&
+                        ogs_s_nssai_sd_from_string(context->slice_info->sd).v == sess->s_nssai.sd.v;
+                    bool same_callback = same_pdn && !strcmp(context->notification_uri, sess->notification_uri);
+                    bool same = same_callback && !strcmp(context->ipv4_address, sess->ipv4addr_string);
+                    if (same_pdn && !same_callback)
+                        pcf_sbi_recover_smpolicy(sess, stream, context);
+                    else if (same && sess->policy_ready && !sess->recovery_pending)
+                        pcf_sbi_send_smpolicycontrol_create_response(sess, stream);
+                    else
+                        ogs_sbi_server_send_error(stream,
+                                same ? OGS_SBI_HTTP_STATUS_SERVICE_UNAVAILABLE : OGS_SBI_HTTP_STATUS_CONFLICT,
+                                message, "Existing SM policy association", NULL, NULL);
+                    break;
+                }
                 handled = pcf_npcf_smpolicycontrol_handle_create(
                         sess, stream, message);
                 if (!handled) {
@@ -92,6 +113,15 @@ void pcf_sm_state_operational(ogs_fsm_t *s, pcf_event_t *e)
                 }
             } else {
                 SWITCH(message->h.resource.component[2])
+                CASE(OGS_SBI_RESOURCE_NAME_UPDATE)
+                    if (!strcmp(message->h.method, OGS_SBI_HTTP_METHOD_POST))
+                        pcf_npcf_smpolicycontrol_handle_update(sess, stream, message);
+                    else
+                        ogs_sbi_server_send_error(stream,
+                            OGS_SBI_HTTP_STATUS_METHOD_NOT_ALLOWED, message,
+                            "SM Policy Update requires POST", NULL, NULL);
+                    /* A rejected update must not destroy the active policy. */
+                    break;
                 CASE(OGS_SBI_RESOURCE_NAME_DELETE)
                     SWITCH(message->h.method)
                     CASE(OGS_SBI_HTTP_METHOD_POST)
@@ -102,6 +132,12 @@ void pcf_sm_state_operational(ogs_fsm_t *s, pcf_event_t *e)
                                 "pcf_npcf_smpolicycontrol_handle_delete() "
                                 "failed", pcf_ue_sm->supi, sess->psi);
                             OGS_FSM_TRAN(s, pcf_sm_state_exception);
+                        } else if (pcf_sessions_number_by_snssai_and_dnn(
+                                    pcf_ue_sm, &sess->s_nssai, sess->dnn) > 1 ||
+                                   !sess->binding.resource_uri) {
+                            /* These branches answered synchronously and have
+                             * no BSF response left to finish local deletion. */
+                            OGS_FSM_TRAN(s, pcf_sm_state_deleted);
                         }
                         break;
 

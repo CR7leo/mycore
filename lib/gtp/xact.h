@@ -134,6 +134,9 @@ typedef struct ogs_gtp_xact_s {
 #define OGS_GTP_DELETE_HANDLE_PDN_CONNECTIVITY_REQUEST          7
 #define OGS_GTP_DELETE_IN_PATH_SWITCH_REQUEST                   8
 #define OGS_GTP_DELETE_SEND_TAU_ACCEPT                          9
+#define OGS_GTP_DELETE_N26_SOURCE                              10
+#define OGS_GTP_DELETE_N26_CONNECTED_SOURCE                    11
+#define OGS_GTP_DELETE_N26_TARGET_PREPARATION                  12
 
     int             delete_action;
 
@@ -151,10 +154,13 @@ typedef struct ogs_gtp_xact_s {
 #define OGS_GTP_CREATE_IN_UPLINK_NAS_TRANSPORT 2
 #define OGS_GTP_CREATE_IN_PATH_SWITCH_REQUEST 3
 #define OGS_GTP_CREATE_IN_TRACKING_AREA_UPDATE 4 /* 3GPP TS 33.401 9.1.2 */
+#define OGS_GTP_CREATE_IN_N26_TAU 5
+#define OGS_GTP_CREATE_N26_CONNECTED_TARGET 6
     int             create_action;
 
 #define OGS_GTP_MODIFY_IN_PATH_SWITCH_REQUEST 1
 #define OGS_GTP_MODIFY_IN_E_RAB_MODIFICATION 2
+#define OGS_GTP_MODIFY_N26_TARGET_COMMIT 3
     int             modify_action;
 } ogs_gtp_xact_t;
 
@@ -177,6 +183,8 @@ int ogs_gtp_xact_update_tx(ogs_gtp_xact_t *xact,
         ogs_gtp2_header_t *hdesc, ogs_pkbuf_t *pkbuf);
 
 int ogs_gtp_xact_commit(ogs_gtp_xact_t *xact);
+/* An unsuccessful Context Response completes the exchange without an ACK. */
+int ogs_gtp_xact_commit_context_error(ogs_gtp_xact_t *xact);
 
 int ogs_gtp1_xact_receive(ogs_gtp_node_t *gnode,
         ogs_gtp1_header_t *h, ogs_gtp_xact_t **xact);

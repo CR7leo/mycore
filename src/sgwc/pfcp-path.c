@@ -433,8 +433,15 @@ int sgwc_pfcp_send_session_modification_request(
     }
     xact->local_seid = sess->sgwc_sxa_seid;
 
-    ogs_list_for_each(&sess->bearer_list, bearer)
+    ogs_list_for_each(&sess->bearer_list, bearer) {
+        /* Do not reuse a bearer while its PFCP Remove is still in flight. */
+        if (bearer->pfcp_removing) {
+            ogs_info("Skipping removing bearer EBI[%d] in session PFCP update",
+                    bearer->ebi);
+            continue;
+        }
         ogs_list_add(&xact->bearer_to_modify_list, &bearer->to_modify_node);
+    }
 
     return sgwc_pfcp_send_bearer_to_modify_list(sess, xact);
 }
@@ -473,6 +480,10 @@ int sgwc_pfcp_send_bearer_modification_request(
         }
     }
     xact->local_seid = sess->sgwc_sxa_seid;
+
+    if ((flags & OGS_PFCP_MODIFY_REMOVE) &&
+            !(flags & OGS_PFCP_MODIFY_INDIRECT))
+        bearer->pfcp_removing = true;
 
     ogs_list_add(&xact->bearer_to_modify_list, &bearer->to_modify_node);
 

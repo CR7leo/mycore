@@ -113,6 +113,8 @@ struct pcf_sess_s {
     ogs_fsm_t sm;
 
     char *sm_policy_id;
+    bool policy_ready;
+    bool recovery_pending;
 
     /* BSF sends the RESPONSE
      * of [POST] /nbsf-management/v1/PcfBindings */
@@ -148,6 +150,8 @@ struct pcf_sess_s {
     uint8_t psi; /* PDU Session Identity */
 
     uint8_t pdu_session_type;
+    OpenAPI_rat_type_e rat_type;
+    OpenAPI_access_type_e access_type;
 
     /* DNN */
     char *dnn;
@@ -192,10 +196,20 @@ struct pcf_sess_s {
     ogs_pool_id_t pcf_ue_sm_id;
 };
 
+typedef struct pcf_policy_snapshot_s {
+    ogs_pcc_rule_t rules[OGS_MAX_NUM_OF_PCC_RULE];
+    int count;
+} pcf_policy_snapshot_t;
+
 typedef struct pcf_app_s {
     ogs_lnode_t lnode;
 
     char *app_session_id;
+    char *resource_uri;
+    char *create_fingerprint;
+    OpenAPI_app_session_context_t *create_request;
+    pcf_policy_snapshot_t *policy_snapshot;
+    bool delete_pending;
 
     char *notif_uri;
     struct {
@@ -235,6 +249,7 @@ bool pcf_sess_set_ipv6prefix(pcf_sess_t *sess, char *ipv6prefix);
 
 pcf_sess_t *pcf_sess_find(uint32_t index);
 pcf_sess_t *pcf_sess_find_by_sm_policy_id(char *sm_policy_id);
+void pcf_sess_rotate_policy_id(pcf_sess_t *sess);
 pcf_sess_t *pcf_sess_find_by_psi(pcf_ue_sm_t *pcf_ue_sm, uint8_t psi);
 pcf_sess_t *pcf_sess_find_by_dnn(pcf_ue_sm_t *pcf_ue_sm, char *dnn);
 pcf_sess_t *pcf_sess_find_by_ipv4addr(char *ipv4addr_string);
@@ -248,6 +263,9 @@ pcf_ue_sm_t *pcf_ue_sm_find_by_id(ogs_pool_id_t id);
 pcf_sess_t *pcf_sess_find_by_id(ogs_pool_id_t id);
 
 pcf_app_t *pcf_app_add(pcf_sess_t *sess);
+bool pcf_app_snapshot_take(pcf_app_t *app);
+void pcf_app_snapshot_drop(pcf_app_t *app);
+void pcf_app_snapshot_restore(pcf_app_t *app);
 int pcf_app_remove(pcf_app_t *app);
 void pcf_app_remove_all(pcf_sess_t *sess);
 pcf_app_t *pcf_app_find(uint32_t index);

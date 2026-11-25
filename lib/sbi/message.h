@@ -119,6 +119,7 @@ extern "C" {
 #define OGS_SBI_RESOURCE_NAME_SM_CONTEXTS           "sm-contexts"
 #define OGS_SBI_RESOURCE_NAME_MODIFY                "modify"
 #define OGS_SBI_RESOURCE_NAME_RELEASE               "release"
+#define OGS_SBI_RESOURCE_NAME_RETRIEVE              "retrieve"
 
 #define OGS_SBI_RESOURCE_NAME_PDU_SESSIONS          "pdu-sessions"
 #define OGS_SBI_RESOURCE_NAME_VSMF_PDU_SESSIONS     "vsmf-pdu-session"
@@ -568,6 +569,8 @@ typedef struct ogs_sbi_message_s {
     OpenAPI_sm_context_updated_data_t *SmContextUpdatedData;
     OpenAPI_sm_context_update_error_t *SmContextUpdateError;
     OpenAPI_sm_context_release_data_t *SmContextReleaseData;
+    OpenAPI_sm_context_retrieve_data_t *SmContextRetrieveData;
+    OpenAPI_sm_context_retrieved_data_t *SmContextRetrievedData;
     OpenAPI_sm_context_released_data_t *SmContextReleasedData;
     OpenAPI_pdu_session_create_data_t *PduSessionCreateData;
     OpenAPI_pdu_session_created_data_t *PduSessionCreatedData;
@@ -592,6 +595,7 @@ typedef struct ogs_sbi_message_s {
     OpenAPI_policy_update_t *PolicyUpdate;
     OpenAPI_am_policy_data_t *AmPolicyData;
     OpenAPI_sm_policy_context_data_t *SmPolicyContextData;
+    OpenAPI_sm_policy_update_context_data_t *SmPolicyUpdateContextData;
     OpenAPI_sm_policy_decision_t *SmPolicyDecision;
     OpenAPI_sm_policy_data_t *SmPolicyData;
     OpenAPI_sm_policy_delete_data_t *SmPolicyDeleteData;
@@ -602,6 +606,7 @@ typedef struct ogs_sbi_message_s {
         *AppSessionContextUpdateDataPatch;
     OpenAPI_sm_policy_notification_t *SmPolicyNotification;
     OpenAPI_termination_notification_t *TerminationNotification;
+    OpenAPI_termination_info_t *TerminationInfo;
     OpenAPI_deregistration_data_t *DeregistrationData;
     OpenAPI_sdm_subscription_t *SDMSubscription;
     OpenAPI_modification_notification_t *ModificationNotification;

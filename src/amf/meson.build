@@ -19,6 +19,16 @@ libamf_sources = files('''
     metrics.h
 
     context.c
+    access.c
+    access.h
+    n26.c
+    n26-handover.c
+    n26-target.c
+    n26-target-context.c
+    n26-target-ingress.c
+    n26-mapped.c
+    n26-target-coordinator.c
+    n26-nr.c
     event.c
     timer.c
 
@@ -69,7 +79,7 @@ libamf_sources = files('''
 
 libamf = static_library('amf',
     sources : libamf_sources,
-    dependencies : [libmetrics_dep,
+    dependencies : [libmetrics_dep, libgtp_dep,
                     libsctp_dep,
                     libngap_dep,
                     libnas_5gs_dep,
@@ -78,7 +88,7 @@ libamf = static_library('amf',
 
 libamf_dep = declare_dependency(
     link_with : libamf,
-    dependencies : [libmetrics_dep,
+    dependencies : [libmetrics_dep, libgtp_dep,
                     libsctp_dep,
                     libngap_dep,
                     libnas_5gs_dep,

@@ -1,0 +1,7 @@
+N26 development checkpoint — 2026-11-03
+
+This branch preserves the existing N26 and fused N7 working tree, including tests and dependency changes. It is a development checkpoint, not a release acceptance claim.
+
+The deployed r30 core runtime content is 21e65fa6f11accb1c13277c0e39a85cb6bfea0d5f1a8d44acb97120d16212461. Both VMs have been observed running r30. Field N7 association conflicts and automatic re-attachment remain unresolved; real handset audio, HR calls and continuous call mobility are not finally accepted.
+
+The ignored freeDiameter dependency changes are preserved in patches/freeDiameter-checkpoint. Restore those changes on the pinned dependency before building a fresh checkout. Deployment/IMS templates remain in the separate deployment project and are not part of this core repository. No new protocol modification or test run was performed for this checkpoint.

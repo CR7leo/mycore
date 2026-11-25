@@ -18,7 +18,9 @@
  */
 
 #include "context.h"
+#include "n26.h"
 #include "s5c-build.h"
+#include "policy.h"
 
 #include "ipfw/ipfw2.h"
 
@@ -139,7 +141,7 @@ ogs_pkbuf_t *smf_s5c_build_create_session_response(
     /* PCO */
     if (sess->gtp.ue_pco.presence &&
             sess->gtp.ue_pco.len && sess->gtp.ue_pco.data) {
-        pco_len = smf_pco_build(
+        pco_len = smf_n26_pco(sess,
                 pco_buf, sess->gtp.ue_pco.data, sess->gtp.ue_pco.len);
         if (pco_len <= 0) {
             ogs_error("smf_pco_build() failed");
@@ -173,7 +175,7 @@ ogs_pkbuf_t *smf_s5c_build_create_session_response(
             sess->gtp.ue_epco.len && sess->gtp.ue_epco.data) {
         epco_buf = ogs_calloc(OGS_MAX_EPCO_LEN, sizeof(uint8_t));
         ogs_assert(epco_buf);
-        epco_len = smf_pco_build(
+        epco_len = smf_n26_pco(sess,
                 epco_buf, sess->gtp.ue_epco.data, sess->gtp.ue_epco.len);
         if (epco_len <= 0) {
             ogs_error("smf_pco_build() failed");
@@ -211,10 +213,10 @@ ogs_pkbuf_t *smf_s5c_build_create_session_response(
             memset(&bearer_qos, 0, sizeof(bearer_qos));
             bearer_qos.qci = sess->session.qos.index;
             bearer_qos.priority_level = sess->session.qos.arp.priority_level;
-            bearer_qos.pre_emption_capability =
-                sess->session.qos.arp.pre_emption_capability;
-            bearer_qos.pre_emption_vulnerability =
-                sess->session.qos.arp.pre_emption_vulnerability;
+            bearer_qos.pre_emption_capability = sess->policy_n7 ?
+            smf_policy_arp_to_eps(sess->session.qos.arp.pre_emption_capability) : sess->session.qos.arp.pre_emption_capability;
+            bearer_qos.pre_emption_vulnerability = sess->policy_n7 ?
+            smf_policy_arp_to_eps(sess->session.qos.arp.pre_emption_vulnerability) : sess->session.qos.arp.pre_emption_vulnerability;
 
             rsp->bearer_contexts_created[i].bearer_level_qos.presence = 1;
             ogs_gtp2_build_bearer_qos(
@@ -486,10 +488,10 @@ ogs_pkbuf_t *smf_s5c_build_create_bearer_request(
     memset(&bearer_qos, 0, sizeof(bearer_qos));
     bearer_qos.qci = bearer->qos.index;
     bearer_qos.priority_level = bearer->qos.arp.priority_level;
-    bearer_qos.pre_emption_capability =
-        bearer->qos.arp.pre_emption_capability;
-    bearer_qos.pre_emption_vulnerability =
-        bearer->qos.arp.pre_emption_vulnerability;
+    bearer_qos.pre_emption_capability = sess->policy_n7 ?
+            smf_policy_arp_to_eps(bearer->qos.arp.pre_emption_capability) : bearer->qos.arp.pre_emption_capability;
+    bearer_qos.pre_emption_vulnerability = sess->policy_n7 ?
+            smf_policy_arp_to_eps(bearer->qos.arp.pre_emption_vulnerability) : bearer->qos.arp.pre_emption_vulnerability;
     bearer_qos.dl_mbr = bearer->qos.mbr.downlink;
     bearer_qos.ul_mbr = bearer->qos.mbr.uplink;
     bearer_qos.dl_gbr = bearer->qos.gbr.downlink;
@@ -566,10 +568,10 @@ ogs_pkbuf_t *smf_s5c_build_update_bearer_request(
         memset(&bearer_qos, 0, sizeof(bearer_qos));
         bearer_qos.qci = bearer->qos.index;
         bearer_qos.priority_level = bearer->qos.arp.priority_level;
-        bearer_qos.pre_emption_capability =
-            bearer->qos.arp.pre_emption_capability;
-        bearer_qos.pre_emption_vulnerability =
-            bearer->qos.arp.pre_emption_vulnerability;
+        bearer_qos.pre_emption_capability = sess->policy_n7 ?
+            smf_policy_arp_to_eps(bearer->qos.arp.pre_emption_capability) : bearer->qos.arp.pre_emption_capability;
+        bearer_qos.pre_emption_vulnerability = sess->policy_n7 ?
+            smf_policy_arp_to_eps(bearer->qos.arp.pre_emption_vulnerability) : bearer->qos.arp.pre_emption_vulnerability;
         bearer_qos.dl_mbr = bearer->qos.mbr.downlink;
         bearer_qos.ul_mbr = bearer->qos.mbr.uplink;
         bearer_qos.dl_gbr = bearer->qos.gbr.downlink;

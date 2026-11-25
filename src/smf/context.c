@@ -20,6 +20,9 @@
 #include "context.h"
 #include "gtp-path.h"
 #include "pfcp-path.h"
+#include "n26.h"
+#include "n26-native.h"
+#include "n26-visited.h"
 
 static smf_context_t self;
 static ogs_diam_config_t g_diam_conf;
@@ -116,6 +119,9 @@ void smf_context_final(void)
     ogs_gtp_node_t *gnode = NULL, *next_gnode = NULL;
     ogs_assert(context_initialized == 1);
 
+    /* Process shutdown loses volatile owners. The deployment epoch remains
+     * DIRTY/BOOT_HOLD; freeing memory here never authorizes peer/IP reuse. */
+    self.finalizing = true;
     smf_ue_remove_all();
 
     ogs_assert(self.supi_hash);
@@ -170,6 +176,10 @@ static int smf_context_prepare(void)
 
 static int smf_context_validation(void)
 {
+    if (self.unified_n7 && !self.policy_home_present) {
+        ogs_error("fused_n7_n5 requires home_plmn_id");
+        return OGS_ERROR;
+    }
     ogs_sbi_nf_instance_t *nf_instance = NULL;
     ogs_sbi_nf_info_t *nf_info = NULL;
 
@@ -545,6 +555,34 @@ int smf_context_parse_config(void)
 
                     } while (ogs_yaml_iter_type(&dns_iter) ==
                                 YAML_SEQUENCE_NODE);
+                } else if (!strcmp(smf_key, "home_plmn_id")) {
+                    ogs_yaml_iter_t home;
+                    const char *mcc = NULL, *mnc = NULL;
+                    ogs_yaml_iter_recurse(&smf_iter, &home);
+                    while (ogs_yaml_iter_next(&home)) {
+                        const char *key = ogs_yaml_iter_key(&home);
+                        if (!strcmp(key,"mcc")) mcc = ogs_yaml_iter_value(&home);
+                        else if (!strcmp(key,"mnc")) mnc = ogs_yaml_iter_value(&home);
+                    }
+                    if (!mcc || !mnc || strlen(mcc)!=3 ||
+                        (strlen(mnc)!=2 && strlen(mnc)!=3) ||
+                        strspn(mcc,"0123456789")!=3 || strspn(mnc,"0123456789")!=strlen(mnc)) {
+                        ogs_error("Invalid SMF home_plmn_id");
+                        return OGS_ERROR;
+                    }
+                    ogs_plmn_id_build(&self.policy_home_plmn,atoi(mcc),atoi(mnc),strlen(mnc));
+                    self.policy_home_present = true;
+                } else if (!strcmp(smf_key, "policy_mode")) {
+                    const char *mode = ogs_yaml_iter_value(&smf_iter);
+                    if (mode && !strcmp(mode, "fused_n7_n5")) self.unified_n7 = true;
+                    else if (mode && !strcmp(mode, "legacy_split")) self.unified_n7 = false;
+                    else {
+                        ogs_error("Invalid SMF policy_mode");
+                        return OGS_ERROR;
+                    }
+                } else if (!strcmp(smf_key, "n26")) {
+                    const char *v = ogs_yaml_iter_value(&smf_iter);
+                    self.n26 = v && !strcmp(v, "true");
                 } else if (!strcmp(smf_key, "mtu")) {
                     ogs_assert(ogs_yaml_iter_type(&smf_iter) !=
                             YAML_SCALAR_NODE);
@@ -996,6 +1034,8 @@ int smf_context_parse_config(void)
                     /* handle config in sbi library */
                 } else if (!strcmp(smf_key, "sbi")) {
                     /* handle config in sbi library */
+                } else if (!strcmp(smf_key, "serving")) {
+                    /* handle config in sbi library */
                 } else if (!strcmp(smf_key, "nrf")) {
                     /* handle config in sbi library */
                 } else if (!strcmp(smf_key, "scp")) {
@@ -1323,7 +1363,10 @@ error:
 
 void smf_ue_remove(smf_ue_t *smf_ue)
 {
+    smf_sess_t *sess;
     ogs_assert(smf_ue);
+    ogs_list_for_each(&smf_ue->sess_list, sess)
+        if (!smf_sess_clear_allowed(sess)) return;
 
     ogs_list_remove(&self.smf_ue_list, smf_ue);
 
@@ -1523,6 +1566,7 @@ smf_sess_t *smf_sess_add_by_apn(smf_ue_t *smf_ue, char *apn, uint8_t rat_type)
 
     /* Set EPC */
     sess->epc = true;
+    sess->policy_n7 = self.unified_n7 && rat_type == OGS_GTP2_RAT_TYPE_EUTRAN;
 
     memset(&e, 0, sizeof(e));
     e.sess_id = sess->id;
@@ -1606,6 +1650,7 @@ smf_sess_t *smf_sess_add_by_gtp1_message(ogs_gtp1_message_t *message)
 
     sess = smf_sess_find_by_apn(smf_ue, apn, req->rat_type.u8);
     if (sess) {
+        if (!smf_sess_clear_allowed(sess)) return NULL;
         ogs_warn("OLD Session Will Release [IMSI:%s,APN:%s]",
                 smf_ue->imsi_bcd, sess->session.name);
         smf_sess_remove(sess);
@@ -1674,6 +1719,7 @@ smf_sess_t *smf_sess_add_by_gtp2_message(ogs_gtp2_message_t *message)
 
     sess = smf_sess_find_by_apn(smf_ue, apn, req->rat_type.u8);
     if (sess) {
+        if (!smf_sess_clear_allowed(sess)) return NULL;
         ogs_info("OLD Session Will Release [IMSI:%s,APN:%s]",
                 smf_ue->imsi_bcd, sess->session.name);
         smf_sess_remove(sess);
@@ -1735,6 +1781,7 @@ smf_sess_t *smf_sess_add_by_psi(smf_ue_t *smf_ue, uint8_t psi)
 
     /* Set PSI */
     sess->psi = psi;
+    sess->policy_n7 = true;
 
     /* Set S-NSSAI */
     sess->s_nssai.sst = 0;
@@ -1805,6 +1852,7 @@ smf_sess_t *smf_sess_add_by_sm_context(ogs_sbi_message_t *message)
 
     sess = smf_sess_find_by_psi(smf_ue, SmContextCreateData->pdu_session_id);
     if (sess) {
+        if (!smf_sess_clear_allowed(sess)) return NULL;
         ogs_warn("OLD Session Will Release [SUPI:%s,PDU Session identity:%d]",
                 SmContextCreateData->supi, SmContextCreateData->pdu_session_id);
         smf_metrics_inst_by_slice_add(&sess->serving_plmn_id, &sess->s_nssai,
@@ -1863,6 +1911,7 @@ smf_sess_t *smf_sess_add_by_pdu_session(ogs_sbi_message_t *message)
 
     sess = smf_sess_find_by_psi(smf_ue, PduSessionCreateData->pdu_session_id);
     if (sess) {
+        if (!smf_sess_clear_allowed(sess)) return NULL;
         ogs_warn("OLD Session Will Release [SUPI:%s,PDU Session identity:%d]",
                 PduSessionCreateData->supi,
                 PduSessionCreateData->pdu_session_id);
@@ -2021,6 +2070,24 @@ void smf_sess_set_paging_n1n2message_location(
             sess);
 }
 
+bool smf_sess_clear_allowed(smf_sess_t *sess)
+{
+    if (!self.finalizing && (sess->n26_importing ||
+        (sess->policy_n7 && (sess->policy_delete_pending || sess->policy_delete_failed ||
+            sess->sm_data.gy_ccr_term_in_flight)))) {
+        ogs_warn("PDN[%u] import/policy/charging cleanup is pending; retain context/IP", sess->id);
+        return false;
+    }
+    if (!self.finalizing && smf_n26_operation_busy(sess)) {
+        sess->n26_operation->removal_requested = true;
+        ogs_warn("PDN[%u] cleanup owner/IP pinned by N26 operation[%llu] phase[%d]",
+            sess->id, (unsigned long long)sess->n26_operation->generation,
+            sess->n26_operation->phase);
+        return false;
+    }
+    return true;
+}
+
 void smf_sess_remove(smf_sess_t *sess)
 {
     int i;
@@ -2031,14 +2098,19 @@ void smf_sess_remove(smf_sess_t *sess)
     char buf2[OGS_ADDRSTRLEN];
 
     ogs_assert(sess);
+    if (!smf_sess_clear_allowed(sess)) return;
+    smf_n26_visited_free(sess);
+    smf_n26_operation_free(sess);
     smf_ue = smf_ue_find_by_id(sess->smf_ue_id);
     ogs_assert(smf_ue);
 
-    ogs_info("Removed Session: UE IMSI:[%s] DNN:[%s:%d] IPv4:[%s] IPv6:[%s]",
+    ogs_info("Removed Session: UE IMSI:[%s] DNN:[%s:%d] IPv4:[%s] IPv6:[%s] "
+            "SMContextRef:[%s]",
             smf_ue->supi ? smf_ue->supi : smf_ue->imsi_bcd,
             sess->session.name, sess->psi,
             sess->ipv4 ? OGS_INET_NTOP(&sess->ipv4->addr, buf1) : "",
-            sess->ipv6 ? OGS_INET6_NTOP(&sess->ipv6->addr, buf2) : "");
+            sess->ipv6 ? OGS_INET6_NTOP(&sess->ipv6->addr, buf2) : "",
+            sess->sm_context_ref ? sess->sm_context_ref : "none");
 
     ogs_list_remove(&smf_ue->sess_list, sess);
 
@@ -2083,6 +2155,10 @@ void smf_sess_remove(smf_sess_t *sess)
 
     if (sess->sm_context_ref)
         ogs_free(sess->sm_context_ref);
+    if (sess->policy_callback_ref)
+        ogs_free(sess->policy_callback_ref);
+    if (sess->n26_import_pdn)
+        ogs_pkbuf_free(sess->n26_import_pdn);
     if (sess->sm_context_status_uri)
         ogs_free(sess->sm_context_status_uri);
     if (sess->namf.client)
@@ -2155,8 +2231,16 @@ void smf_sess_remove(smf_sess_t *sess)
 
     if (sess->n1SmBufFromUe)
         ogs_pkbuf_free(sess->n1SmBufFromUe);
+    if (sess->control_mod_request) ogs_pkbuf_free(sess->control_mod_request);
+    if (sess->control_mod_response) ogs_pkbuf_free(sess->control_mod_response);
 
     OGS_NAS_CLEAR_DATA(&sess->h_smf_extended_protocol_configuration_options);
+    OGS_NAS_CLEAR_DATA(&sess->h_smf_mapped_eps_bearer_contexts);
+    {
+        unsigned i;for(i=0;i<16;i++)if(sess->n26_hr_mapped_context[i]) {
+            ogs_pkbuf_free(sess->n26_hr_mapped_context[i]);sess->n26_hr_mapped_context[i]=NULL;
+        }
+    }
     sess->h_smf_gsm_cause = 0;
 
     CLEAR_QOS_FLOWS_SETUP_LIST(sess->h_smf_qos_flows_setup_list);
@@ -2265,14 +2349,24 @@ smf_sess_t *smf_sess_find_by_charging_id(uint32_t charging_id)
 
 smf_sess_t *smf_sess_find_by_sm_context_ref(char *sm_context_ref)
 {
+    smf_sess_t *sess;
     ogs_assert(sm_context_ref);
-    return smf_sess_find(atoll(sm_context_ref));
+    if(!strncmp(sm_context_ref,"ho-",3)) {
+        sess=smf_n26_visited_find_ref(sm_context_ref);
+        return sess ? sess : smf_n26_native_find_ref(sm_context_ref);
+    }
+    sess=smf_sess_find(atoll(sm_context_ref));
+    if(sess && sess->sm_context_ref && !strncmp(sess->sm_context_ref,"ho-",3)) return NULL;
+    return sess;
 }
 
 smf_sess_t *smf_sess_find_by_pdu_session_ref(char *pdu_session_ref)
 {
+    smf_sess_t *sess;
     ogs_assert(pdu_session_ref);
-    return smf_sess_find(atoll(pdu_session_ref));
+    if(!strncmp(pdu_session_ref,"ho-",3))return smf_n26_native_find_home_ref(pdu_session_ref);
+    sess=smf_sess_find(atoll(pdu_session_ref));
+    return sess && sess->pdu_session_ref && !strcmp(sess->pdu_session_ref,pdu_session_ref) ? sess : NULL;
 }
 
 smf_sess_t *smf_sess_find_by_ipv4(uint32_t addr)
@@ -2749,7 +2843,9 @@ void smf_sess_create_cp_up_data_forwarding(smf_sess_t *sess)
     up2cp_pdr->src_if = OGS_PFCP_INTERFACE_ACCESS;
 
     up2cp_pdr->src_if_type_presence = true;
-    if (HOME_ROUTED_ROAMING_IN_HSMF(sess))
+    if (sess->epc)
+        up2cp_pdr->src_if_type = OGS_PFCP_3GPP_INTERFACE_TYPE_S5_S8_U;
+    else if (HOME_ROUTED_ROAMING_IN_HSMF(sess))
         up2cp_pdr->src_if_type = OGS_PFCP_3GPP_INTERFACE_TYPE_N9_FOR_ROAMING;
     else
         up2cp_pdr->src_if_type = OGS_PFCP_3GPP_INTERFACE_TYPE_N3_3GPP_ACCESS;
@@ -2889,7 +2985,8 @@ smf_bearer_t *smf_bearer_add(smf_sess_t *sess)
     ul_pdr->src_if = OGS_PFCP_INTERFACE_ACCESS;
 
     ul_pdr->src_if_type_presence = true;
-    ul_pdr->src_if_type = OGS_PFCP_3GPP_INTERFACE_TYPE_N3_3GPP_ACCESS;
+    ul_pdr->src_if_type = sess->epc ? OGS_PFCP_3GPP_INTERFACE_TYPE_S5_S8_U :
+        OGS_PFCP_3GPP_INTERFACE_TYPE_N3_3GPP_ACCESS;
 
     ul_pdr->outer_header_removal_len = 1;
     ul_pdr->outer_header_removal.description =
@@ -2907,7 +3004,8 @@ smf_bearer_t *smf_bearer_add(smf_sess_t *sess)
     dl_far->dst_if = OGS_PFCP_INTERFACE_ACCESS;
 
     dl_far->dst_if_type_presence = true;
-    dl_far->dst_if_type = OGS_PFCP_3GPP_INTERFACE_TYPE_N3_3GPP_ACCESS;
+    dl_far->dst_if_type = sess->epc ? OGS_PFCP_3GPP_INTERFACE_TYPE_S5_S8_U :
+        OGS_PFCP_3GPP_INTERFACE_TYPE_N3_3GPP_ACCESS;
 
     ogs_pfcp_pdr_associate_far(dl_pdr, dl_far);
 
@@ -2953,6 +3051,7 @@ int smf_bearer_remove(smf_bearer_t *bearer)
     ogs_pfcp_pdr_remove(bearer->dl_pdr);
     ogs_assert(bearer->ul_pdr);
     ogs_pfcp_pdr_remove(bearer->ul_pdr);
+    if(bearer->n26_s8_pdr)ogs_pfcp_pdr_remove(bearer->n26_s8_pdr);
     ogs_assert(bearer->dl_far);
     ogs_pfcp_far_remove(bearer->dl_far);
     ogs_assert(bearer->ul_far);
@@ -3659,6 +3758,73 @@ int smf_maximum_integrity_protected_data_rate_uplink_value2enum(
         return -1;
     }
 }
+smf_qos_activation_snapshot_t *smf_qos_activation_snapshot_new(smf_sess_t *sess)
+{
+    smf_qos_activation_snapshot_t *snapshot = ogs_calloc(1, sizeof(*snapshot));
+    smf_bearer_t *flow;
+    if (!snapshot) return NULL;
+    snapshot->sess_id = sess->id;
+    snapshot->smf_n4_seid = sess->smf_n4_seid;
+    snapshot->upf_n4_seid = sess->upf_n4_seid;
+    snapshot->remote_dl_ip = sess->remote_dl_ip;
+    snapshot->remote_dl_teid = sess->remote_dl_teid;
+    ogs_list_for_each_entry(&sess->qos_flow_to_modify_list, flow, to_modify_node) {
+        if (!flow->dl_far || flow->qos_remove_pending ||
+                snapshot->count == OGS_MAX_NUM_OF_BEARER) {
+            ogs_free(snapshot);
+            return NULL;
+        }
+        snapshot->flows[snapshot->count].bearer_id = flow->id;
+        snapshot->flows[snapshot->count].s8_pdr_id=flow->n26_s8_pdr ? flow->n26_s8_pdr->id : 0;
+        snapshot->flows[snapshot->count].s8_teid=flow->n26_s8_pdr ? flow->n26_s8_pdr->f_teid.teid : 0;
+        snapshot->flows[snapshot->count++].dl_far_id = flow->dl_far->id;
+    }
+    return snapshot;
+}
+
+void smf_qos_activation_snapshot_free(void *snapshot)
+{
+    ogs_free(snapshot);
+}
+
+bool smf_qos_activation_response_allowed(smf_sess_t *sess,
+        const smf_qos_activation_snapshot_t *snapshot, int status)
+{
+    return sess && snapshot && (status == 200 || status == 204) &&
+        !sess->epc && !sess->policy_delete_pending &&
+        !sess->n26_switching && !sess->n26_importing &&
+        !smf_n26_operation_busy(sess) &&
+        snapshot->sess_id == sess->id &&
+        snapshot->smf_n4_seid == sess->smf_n4_seid &&
+        snapshot->upf_n4_seid == sess->upf_n4_seid &&
+        snapshot->remote_dl_teid == sess->remote_dl_teid &&
+        !memcmp(&snapshot->remote_dl_ip, &sess->remote_dl_ip, sizeof(ogs_ip_t));
+}
+
+unsigned smf_qos_activation_snapshot_resolve(smf_sess_t *sess,
+        const smf_qos_activation_snapshot_t *snapshot,
+        smf_bearer_t *flows[OGS_MAX_NUM_OF_BEARER])
+{
+    smf_bearer_t *flow;
+    unsigned i, count = 0;
+    if (!smf_qos_activation_response_allowed(sess, snapshot, 200) ||
+            snapshot->count > OGS_MAX_NUM_OF_BEARER) return 0;
+    for (i = 0; i < snapshot->count; i++) {
+        ogs_list_for_each(&sess->bearer_list, flow) {
+            if (flow->id == snapshot->flows[i].bearer_id &&
+                    flow->sess_id == snapshot->sess_id &&
+                    !flow->qos_remove_pending && flow->dl_far &&
+                    flow->dl_far->id == snapshot->flows[i].dl_far_id &&
+                    (flow->n26_s8_pdr ? flow->n26_s8_pdr->id : 0)==snapshot->flows[i].s8_pdr_id &&
+                    (flow->n26_s8_pdr ? flow->n26_s8_pdr->f_teid.teid : 0)==snapshot->flows[i].s8_teid) {
+                flows[count++] = flow;
+                break;
+            }
+        }
+    }
+    return count;
+}
+
 int smf_maximum_integrity_protected_data_rate_downlink_value2enum(
         const char *value)
 {

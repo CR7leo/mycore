@@ -49,6 +49,13 @@ libmme_sources = files('''
     mme-event.c
     mme-timer.c
     mme-context.c
+    n26.c
+    n26-build.c
+    n26-source.c
+    n26-target.h
+    n26-target.c
+    n26-target-s1.c
+    n26-target-coordinator.c
     s1ap-sm.c
     s1ap-build.c
     s1ap-handler.c

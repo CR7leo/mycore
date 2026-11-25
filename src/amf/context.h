@@ -197,9 +197,12 @@ struct ran_ue_s {
 #define CONTEXT_SETUP_ESTABLISHED(__aMF) \
     CM_CONNECTED(__aMF) && \
     (ran_ue_find_by_id((__aMF)->ran_ue_id)-> \
-     initial_context_setup_response_received == true)
+     initial_context_setup_response_received == true || \
+     ran_ue_find_by_id((__aMF)->ran_ue_id)->handover_context_setup_confirmed)
     bool            initial_context_setup_response_received;
+    bool            handover_context_setup_confirmed;
     bool            ue_ambr_sent;
+    ogs_pool_id_t access_session[16];
 
     /* Handover Info */
     ogs_pool_id_t   source_ue_id;
@@ -221,6 +224,8 @@ struct ran_ue_s {
     /* Store by UE Context Release Command
      * Retrieve by UE Context Release Complete */
 #define NGAP_UE_CTX_REL_INVALID_ACTION                      0
+#define NGAP_UE_CTX_REL_N26_SOURCE_COMPLETE                 7
+#define NGAP_UE_CTX_REL_N26_TARGET_CANCEL                   8
 #define NGAP_UE_CTX_REL_NG_CONTEXT_REMOVE                   1
 #define NGAP_UE_CTX_REL_NG_REMOVE_AND_UNLINK                2
 #define NGAP_UE_CTX_REL_UE_CONTEXT_REMOVE                   3
@@ -310,6 +315,34 @@ typedef struct amf_ue_memento_s {
 struct amf_ue_s {
     ogs_sbi_object_t sbi;
     ogs_pool_id_t id;
+    bool n26_pending, n26_failed, n26_import_started;
+    struct amf_n26_target_context_s *n26_target;
+    struct amf_n26_target_ingress_s *n26_ingress;
+    struct amf_n26_mapped_s *n26_mapped;
+    struct amf_n26_target_coordinator_s *n26_coordinator;
+    bool n26_departed;
+    unsigned int n26_cleanup_step;
+    bool n26_vsmf_release_sent;
+    unsigned int n26_vsmf_release_pending;
+    unsigned int n26_retrieve_pending, n26_import_pending;
+    ogs_pool_id_t n26_reply_xact;
+    uint32_t n26_remote_teid;
+    uint8_t n26_eps_int, n26_eps_enc;
+    ogs_pkbuf_t *n26_context;
+    enum { AMF_N26_NR_NONE, AMF_N26_NR_RETRIEVING, AMF_N26_NR_RELOCATING,
+        AMF_N26_NR_COMMAND_SENT, AMF_N26_NR_UNKNOWN,AMF_N26_NR_CANCELLING,
+        AMF_N26_NR_SOURCE_WAIT_RAN,AMF_N26_NR_SOURCE_CLEANING } n26_nr_phase;
+    uint64_t n26_nr_generation;
+    ogs_pool_id_t n26_nr_source_ran;
+    uint8_t n26_nr_target[9];
+    ogs_pkbuf_t *n26_nr_container;
+    ogs_pool_id_t n26_nr_xact;
+    uint32_t n26_nr_dl_count;
+    unsigned int n26_nr_count, n26_nr_pending;
+    bool n26_nr_failed, n26_nr_unconfirmed;
+    ogs_timer_t *n26_nr_timer;
+    struct { ogs_pool_id_t id; uint8_t psi; bool done; }
+        n26_nr_member[OGS_MAX_NUM_OF_SESS];
 
     ogs_fsm_t sm;
 
@@ -704,12 +737,17 @@ struct amf_ue_s {
         bool sbi_done;
     } explict_de_registered;
 
+    uint16_t lost_pdu_session_mask, service_requested_pdu_mask;
     ogs_list_t      sess_list;
 };
 
 typedef struct amf_sess_s {
     ogs_sbi_object_t sbi;
     ogs_pool_id_t id;
+    char *n26_pdn;
+    ogs_pkbuf_t *n26_eps_pdn;
+    char *n26_reverse_ref;
+    bool n26_vsmf_release_pending;
 
     uint8_t psi;            /* PDU Session Identity */
     uint8_t pti;            /* Procedure Trasaction Identity */
@@ -741,6 +779,7 @@ typedef struct amf_sess_s {
 
     /* SMF sends the RESPONSE
      * of [POST] /nsmf-pdusession/v1/sm-contexts */
+    bool sm_context_lost;
     char *sm_context_resource_uri;
     char *sm_context_ref;
     struct {
@@ -973,6 +1012,11 @@ typedef struct amf_sess_s {
      * wrong RAN UE.
      */
     ogs_pool_id_t   ran_ue_id;
+    ogs_pool_id_t access_owner, access_inflight;
+    uint64_t access_generation;
+    bool access_closing;
+    unsigned int access_queued;
+    ogs_pool_id_t access_queue[16];
 
     ogs_s_nssai_t s_nssai;
     ogs_s_nssai_t mapped_hplmn;
@@ -1083,6 +1127,7 @@ void source_ue_associate_target_ue(ran_ue_t *source_ue, ran_ue_t *target_ue);
 void source_ue_deassociate_target_ue(ran_ue_t *ran_ue);
 
 amf_sess_t *amf_sess_add(amf_ue_t *amf_ue, uint8_t psi);
+unsigned amf_sess_available(void);
 
 /*
  * If there is SBI transaction,

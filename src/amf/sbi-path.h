@@ -40,6 +40,9 @@ typedef struct amf_sbi_xact_ctx_s {
      * may change before the asynchronous response arrives.
      */
     ogs_pool_id_t ran_ue_id;
+    ogs_pool_id_t ordered_sess_id, ordered_xact_id;
+    uint64_t n26_generation;
+    ogs_time_t n26_deadline;
 } amf_sbi_xact_ctx_t;
 
 int amf_sbi_open(void);
@@ -68,6 +71,7 @@ bool amf_sbi_send_request(
 #define AMF_UPDATE_SM_CONTEXT_HANDOVER_REQ_ACK          22
 #define AMF_UPDATE_SM_CONTEXT_HANDOVER_NOTIFY           23
 #define AMF_UPDATE_SM_CONTEXT_HANDOVER_CANCEL           24
+#define AMF_UPDATE_SM_CONTEXT_OLD_N2_RELEASED            25
 #define AMF_RELEASE_SM_CONTEXT_NO_STATE                 31
 #define AMF_RELEASE_SM_CONTEXT_REGISTRATION_ACCEPT      33
 #define AMF_RELEASE_SM_CONTEXT_SERVICE_ACCEPT           34
@@ -95,6 +99,7 @@ int amf_sess_sbi_discover_and_send(
         ogs_sbi_request_t *(*build)(amf_sess_t *sess, void *data),
         ran_ue_t *ran_ue, amf_sess_t *sess, int state, void *data);
 
+int amf_sess_sbi_select_smf(ran_ue_t *ran_ue, amf_ue_t *amf_ue, amf_sess_t *sess);
 int amf_sess_sbi_discover_by_nsi(
         ran_ue_t *ran_ue, amf_sess_t *sess,
         OpenAPI_service_name_e service_name,

@@ -79,6 +79,8 @@ const char *smf_event_get_name(smf_event_t *e)
 
     case SMF_EVT_SESSION_RELEASE:
         return "SMF_EVT_SESSION_RELEASE";
+    case SMF_EVT_N26_OPERATION_TIMER:
+        return "SMF_EVT_N26_OPERATION_TIMER";
 
     default:
        break;

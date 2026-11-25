@@ -116,10 +116,16 @@ typedef struct smf_nsmf_pdusession_param_s {
     uint8_t qos_flow_description_code;
 
     uint64_t pfcp_flags;
+    bool response_sent;
 
 } smf_nsmf_pdusession_param_t;
 
 typedef struct smf_context_s {
+    bool n26;
+    bool unified_n7;
+    bool finalizing;
+    bool policy_home_present;
+    ogs_plmn_id_t policy_home_plmn;
     smf_ctf_config_t    ctf_config;
     const char*         diam_conf_path;   /* SMF Diameter conf path */
     ogs_diam_config_t   *diam_config;     /* SMF Diameter config */
@@ -197,6 +203,7 @@ typedef struct smf_ue_s {
     do { \
         smf_ue_t *smf_ue = NULL; \
         ogs_assert(__sESS); \
+        if (!smf_sess_clear_allowed(__sESS)) break; \
         smf_ue = smf_ue_find_by_id((__sESS)->smf_ue_id); \
         ogs_assert(smf_ue); \
         smf_metrics_inst_by_slice_add(&(__sESS)->serving_plmn_id, \
@@ -242,6 +249,7 @@ typedef struct smf_bearer_s {
 
     ogs_pfcp_pdr_t  *dl_pdr;
     ogs_pfcp_pdr_t  *ul_pdr;
+    ogs_pfcp_pdr_t  *n26_s8_pdr; /* confirmed normal EPS ingress, distinct from live N9 */
     ogs_pfcp_far_t  *dl_far;
     ogs_pfcp_far_t  *ul_far;
     ogs_pfcp_urr_t  *urr;
@@ -264,6 +272,8 @@ typedef struct smf_bearer_s {
         char        *id;            /* 5GC: PCC Rule Id */
     } pcc_rule;
     ogs_qos_t       qos;            /* QoS Information */
+    bool policy_tft_replace;
+    bool qos_remove_pending;
 
     OGS_POOL(pf_identifier_pool, uint8_t);
 
@@ -277,10 +287,84 @@ typedef struct smf_bearer_s {
     ogs_pool_id_t   sess_id;
 } smf_bearer_t;
 
+typedef struct smf_qos_activation_snapshot_s {
+    ogs_pool_id_t sess_id;
+    uint64_t smf_n4_seid, upf_n4_seid;
+    ogs_ip_t remote_dl_ip;
+    uint32_t remote_dl_teid;
+    unsigned count;
+    struct {
+        ogs_pool_id_t bearer_id;
+        uint32_t dl_far_id;
+        uint16_t s8_pdr_id;
+        uint32_t s8_teid;
+    } flows[OGS_MAX_NUM_OF_BEARER];
+} smf_qos_activation_snapshot_t;
+
+smf_qos_activation_snapshot_t *smf_qos_activation_snapshot_new(smf_sess_t *sess);
+void smf_qos_activation_snapshot_free(void *snapshot);
+bool smf_qos_activation_response_allowed(smf_sess_t *sess,
+        const smf_qos_activation_snapshot_t *snapshot, int status);
+unsigned smf_qos_activation_snapshot_resolve(smf_sess_t *sess,
+        const smf_qos_activation_snapshot_t *snapshot,
+        smf_bearer_t *flows[OGS_MAX_NUM_OF_BEARER]);
+
 #define SMF_SESS(pfcp_sess) ogs_container_of(pfcp_sess, smf_sess_t, pfcp)
+
+typedef enum {
+    SMF_N26_OP_PREPARING = 1,
+    SMF_N26_OP_N7_PENDING,
+    SMF_N26_OP_N4_PENDING,
+    SMF_N26_OP_COMMITTED,
+    SMF_N26_OP_UNKNOWN,
+    SMF_N26_OP_MANUAL_BLOCKED,
+    SMF_N26_OP_UECM_PENDING,
+} smf_n26_operation_phase_t;
+
+typedef enum {
+    SMF_N26_FENCE_NONE = 0,
+    SMF_N26_FENCE_REQUESTED,
+    SMF_N26_FENCED_CONFIRMED,
+} smf_n26_fence_state_t;
+
+/* Owned by the PDN, not by a GTP/SBI/PFCP transaction. Pending ownership
+ * pins the session/IP even if all original transport objects disappear. */
+typedef struct smf_n26_operation_s {
+    uint64_t generation;
+    smf_n26_operation_phase_t phase;
+    smf_n26_fence_state_t fence;
+    ogs_pool_id_t owner_sess_id;
+    uint64_t cp_seid, up_seid;
+    uint32_t peer_recovery;
+    bool source_epc, to_eps, removal_requested;
+    ogs_qos_t source_qos;
+    ogs_bitrate_t source_ambr;
+    char *policy_uri, *visited_uri, *home_uri;
+    char fingerprint[65];
+    ogs_pkbuf_t *source_pfcp;
+    struct smf_n26_native_s *native;
+    ogs_timer_t *deadline_timer;
+    ogs_time_t started, budget;
+} smf_n26_operation_t;
 typedef struct smf_sess_s {
     ogs_sbi_object_t sbi;
     ogs_pool_id_t id;
+    bool n26, n26_importing, n26_switching, n26_to_eps;
+    bool n26_mapping_deleted;
+    smf_n26_operation_t *n26_operation;
+    struct smf_n26_visited_s *n26_visited;
+    ogs_pool_id_t n26_stream, n26_gtp_xact;
+    bool n26_home_info, n26_hr_h_import;
+    /* Existing mapped PDU context can receive ordinary N1/N2; no synthetic
+     * PDU Session Establishment Accept is sent during N26 mobility. */
+    bool n26_mapped_context_ready;
+    ogs_gtp2_f_teid_t n26_home_c, n26_home_u;
+    ogs_gtp2_bearer_qos_t n26_home_qos;
+    uint16_t n26_home_eps_mask;
+    ogs_gtp2_f_teid_t n26_home_eps_up[16];
+    ogs_gtp2_bearer_qos_t n26_home_eps_qos[16];
+    uint8_t n26_home_eps_qfi[16];
+    ogs_pkbuf_t *n26_import_pdn;
 
     uint32_t        index;              /* An index of this node */
     ogs_pool_id_t   *smf_n4_seid_node;  /* A node of SMF-N4-SEID */
@@ -302,6 +386,12 @@ typedef struct smf_sess_s {
     } sm_data;
 
     bool            epc;            /**< EPC or 5GC */
+    bool policy_n7, policy_psi_internal;
+    char *policy_callback_ref;
+    ogs_pool_id_t policy_gtp_xact;
+    bool policy_create_pending, policy_delete_pending;
+    bool policy_create_failed, policy_delete_failed;
+    bool policy_access_pending;
 
     ogs_pfcp_sess_t pfcp;           /* PFCP session context */
 
@@ -486,6 +576,8 @@ typedef struct smf_sess_s {
         (__lIST) = NULL; \
     } while(0)
     OpenAPI_list_t *h_smf_qos_flows_setup_list;
+    ogs_nas_mapped_eps_bearer_contexts_t h_smf_mapped_eps_bearer_contexts;
+    ogs_pkbuf_t *n26_hr_mapped_context[16];
 #define CLEAR_QOS_FLOWS_ADD_MOD_REQUEST_LIST(__lIST) \
     do { \
         OpenAPI_lnode_t *node = NULL; \
@@ -527,6 +619,7 @@ typedef struct smf_sess_s {
      * for use when creating the n1SmBufFromUe to send to the H-SMF.
      */
     ogs_pkbuf_t     *n1SmBufFromUe;
+    ogs_pkbuf_t *control_mod_request, *control_mod_response;
 
     /* PCF ID */
     char            *pcf_id;
@@ -607,6 +700,8 @@ typedef struct smf_sess_s {
 
     struct {
         ogs_nas_extended_protocol_configuration_options_t ue_epco;
+        ogs_nas_5gsm_capability_t gsm_capability;
+        uint16_t max_packet_filters;
     } nas; /* Saved from NAS-5GS */
 
     struct {
@@ -745,6 +840,7 @@ void smf_sess_set_paging_n1n2message_location(
         smf_sess_t *sess, char *n1n2message_location);
 
 void smf_sess_remove(smf_sess_t *sess);
+bool smf_sess_clear_allowed(smf_sess_t *sess);
 void smf_sess_remove_all(smf_ue_t *smf_ue);
 
 smf_sess_t *smf_sess_find(uint32_t index);

@@ -21,6 +21,7 @@
 #include "pfcp-path.h"
 
 #include "s11-handler.h"
+#include "n26-target.h"
 
 static void gtp_sess_timeout(ogs_gtp_xact_t *xact, void *data)
 {
@@ -189,6 +190,10 @@ void sgwc_s11_handle_create_session_request(
     ogs_assert(req);
 
     ogs_info("Create Session Request");
+
+    if(sgwc_n26_preparation_indicated(req) && !sgwc_n26_preparation_valid(req)) {
+        cause_value=OGS_GTP2_CAUSE_MANDATORY_IE_INCORRECT;goto cleanup;
+    }
 
     /************************
      * Check SGWC-UE Context

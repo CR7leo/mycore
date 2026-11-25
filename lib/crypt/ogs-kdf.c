@@ -29,6 +29,10 @@
 #define FC_FOR_KAMF_DERIVATION                  0x6D
 #define FC_FOR_KGNB_KN3IWF_DERIVATION           0x6E
 #define FC_FOR_NH_GNB_DERIVATION                0x6F
+#define FC_FOR_KASME_FROM_KAMF_IDLE             0x73
+#define FC_FOR_KASME_FROM_KAMF_HANDOVER         0x74
+#define FC_FOR_KAMF_FROM_KASME_IDLE             0x75
+#define FC_FOR_KAMF_FROM_KASME_HANDOVER         0x76
 
 #define FC_FOR_KASME                            0x10
 #define FC_FOR_KENB_DERIVATION                  0x11
@@ -266,6 +270,48 @@ void ogs_kdf_nh_gnb(const uint8_t *kamf, uint8_t *sync_input, uint8_t *kgnb)
 
     ogs_kdf_common(kamf, OGS_SHA256_DIGEST_SIZE,
             FC_FOR_NH_GNB_DERIVATION, param, kgnb);
+}
+
+static void kdf_interworking_count(const uint8_t *key,
+        uint8_t fc, uint32_t count, uint8_t *output)
+{
+    kdf_param_t param;
+    uint32_t network_count = htobe32(count);
+
+    memset(param, 0, sizeof(param));
+    param[0].buf = (const uint8_t *)&network_count;
+    param[0].len = sizeof(network_count);
+    ogs_kdf_common(key, OGS_SHA256_DIGEST_SIZE, fc, param, output);
+}
+
+void ogs_kdf_kasme_from_kamf_idle(const uint8_t *kamf,
+        uint32_t ul_count, uint8_t *kasme)
+{
+    kdf_interworking_count(kamf, FC_FOR_KASME_FROM_KAMF_IDLE, ul_count, kasme);
+}
+
+void ogs_kdf_kasme_from_kamf_handover(const uint8_t *kamf,
+        uint32_t dl_count, uint8_t *kasme)
+{
+    kdf_interworking_count(kamf, FC_FOR_KASME_FROM_KAMF_HANDOVER, dl_count, kasme);
+}
+
+void ogs_kdf_kamf_from_kasme_idle(const uint8_t *kasme,
+        uint32_t ul_count, uint8_t *kamf)
+{
+    kdf_interworking_count(kasme, FC_FOR_KAMF_FROM_KASME_IDLE, ul_count, kamf);
+}
+
+void ogs_kdf_kamf_from_kasme_handover(const uint8_t *kasme,
+        const uint8_t *nh, uint8_t *kamf)
+{
+    kdf_param_t param;
+
+    memset(param, 0, sizeof(param));
+    param[0].buf = nh;
+    param[0].len = OGS_SHA256_DIGEST_SIZE;
+    ogs_kdf_common(kasme, OGS_SHA256_DIGEST_SIZE,
+            FC_FOR_KAMF_FROM_KASME_HANDOVER, param, kamf);
 }
 
 /*

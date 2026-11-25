@@ -20,6 +20,9 @@
 #include "context.h"
 #include "ngap-path.h"
 #include "sbi-path.h"
+#include "n26.h"
+#include "n26-native.h"
+#include "n26-visited.h"
 
 int smf_sbi_open(void)
 {
@@ -214,6 +217,28 @@ int smf_sbi_discover_and_send(
     }
 
     xact->state = state;
+    if(state==SMF_N26_VISITED_STATE) {
+        xact->user_data=smf_n26_visited_token_new(sess);
+        if(!xact->user_data){ogs_sbi_xact_remove(xact);return OGS_ERROR;}
+        xact->user_data_free=smf_n26_visited_token_free;
+    }
+
+    if((state==SMF_N26_NATIVE_UECM_REGISTER && service_name==OpenAPI_service_name_nudm_uecm) ||
+        (state==SMF_N26_NATIVE_SDM_CHANGE && service_name==OpenAPI_service_name_nudm_sdm)) {
+        xact->user_data=smf_n26_native_uecm_token_new(sess);
+        if(!xact->user_data) {ogs_sbi_xact_remove(xact);return OGS_ERROR;}
+        xact->user_data_free=smf_n26_native_uecm_token_free;
+    }
+
+    if (build == smf_nsmf_pdusession_build_vsmf_update_data &&
+            state == SMF_CREATE_STATE_NONE) {
+        xact->user_data = smf_qos_activation_snapshot_new(sess);
+        if (!xact->user_data) {
+            ogs_sbi_xact_remove(xact);
+            return OGS_ERROR;
+        }
+        xact->user_data_free = smf_qos_activation_snapshot_free;
+    }
 
     if (stream) {
         xact->assoc_stream_id = ogs_sbi_id_from_stream(stream);
@@ -460,6 +485,9 @@ void smf_sbi_send_pdu_session_created_data(
     smf_bearer_t *qos_flow = NULL;
 
     memset(&PduSessionCreatedData, 0, sizeof(PduSessionCreatedData));
+    PduSessionCreatedData.is_pdu_session_id = true;
+    PduSessionCreatedData.pdu_session_id = sess->psi;
+    if (smf_self()->n26) smf_n26_hr_export(sess, &PduSessionCreatedData);
     memset(ssc_mode, 0, sizeof(ssc_mode));
     memset(&hcnTunnelInfo, 0, sizeof(hcnTunnelInfo));
     memset(&sessionAmbr, 0, sizeof(sessionAmbr));
@@ -618,6 +646,7 @@ void smf_sbi_send_pdu_session_created_data(
 
     memset(&sendmsg, 0, sizeof(sendmsg));
 
+    if (!sess->n26_hr_h_import) {
     n1SmBufToUe = gsmue_build_pdu_session_establishment_accept(sess);
     ogs_assert(n1SmBufToUe);
 
@@ -630,6 +659,7 @@ void smf_sbi_send_pdu_session_created_data(
     sendmsg.part[sendmsg.num_of_part].content_type =
         (char *)OGS_SBI_CONTENT_5GNAS_TYPE;
     sendmsg.num_of_part++;
+    }
 
     memset(&header, 0, sizeof(header));
     header.service.name =
@@ -655,6 +685,14 @@ void smf_sbi_send_pdu_session_created_data(
     ogs_free(sendmsg.http.location);
 
 end:
+    if (PduSessionCreatedData.eps_pdn_cnx_info)
+        OpenAPI_eps_pdn_cnx_info_free(PduSessionCreatedData.eps_pdn_cnx_info);
+    if (PduSessionCreatedData.eps_bearer_info) {
+        OpenAPI_lnode_t *node;
+        OpenAPI_list_for_each(PduSessionCreatedData.eps_bearer_info, node)
+            OpenAPI_eps_bearer_info_free(node->data);
+        OpenAPI_list_free(PduSessionCreatedData.eps_bearer_info);
+    }
     if (hcnTunnelInfo.ipv4_addr)
         ogs_free(hcnTunnelInfo.ipv4_addr);
     if (hcnTunnelInfo.ipv6_addr)

@@ -20,6 +20,36 @@
 #include "pfcp-path.h"
 #include "gtp-path.h"
 #include "sxa-handler.h"
+#include "n26-target.h"
+static void sess_timeout(ogs_gtp_xact_t *xact,void *data);
+
+static bool n26_target_commit(sgwc_sess_t *sess,ogs_gtp_xact_t *s11,const ogs_gtp2_modify_bearer_request_t *input)
+{
+    ogs_gtp2_message_t *m=ogs_calloc(1,sizeof(*m));ogs_gtp2_modify_bearer_request_t *r=&m->modify_bearer_request;
+    ogs_gtp2_f_teid_t cp={0},up[OGS_BEARER_PER_UE];sgwc_bearer_t *b;unsigned i=0;int len;ogs_pkbuf_t *packet;
+    ogs_gtp_xact_t *xact;
+    m->h.type=OGS_GTP2_MODIFY_BEARER_REQUEST_TYPE;m->h.teid=sess->pgw_s5c_teid;
+    cp.interface_type=OGS_GTP2_F_TEID_S5_S8_SGW_GTP_C;cp.teid=htobe32(sess->sgw_s5c_teid);
+    if(!input || !input->user_location_information.presence || !sess->gnode ||
+        ogs_gtp2_sockaddr_to_f_teid(ogs_gtp_self()->gtpc_addr,ogs_gtp_self()->gtpc_addr6,&cp,&len)!=OGS_OK)goto fail;
+    r->sender_f_teid_for_control_plane.presence=1;r->sender_f_teid_for_control_plane.data=&cp;r->sender_f_teid_for_control_plane.len=len;
+    r->user_location_information=input->user_location_information;r->indication_flags=input->indication_flags;
+    ogs_list_for_each(&sess->bearer_list,b) {
+        sgwc_tunnel_t *t=sgwc_dl_tunnel_in_bearer(b);ogs_gtp2_tlv_bearer_context_t *bc;
+        if(i>=OGS_BEARER_PER_UE || !t || !t->local_teid || !t->local_addr || t->local_addr6)goto fail;
+        memset(&up[i],0,sizeof(up[i]));up[i].interface_type=OGS_GTP2_F_TEID_S5_S8_SGW_GTP_U;up[i].teid=htobe32(t->local_teid);
+        if(ogs_gtp2_sockaddr_to_f_teid(t->local_addr,NULL,&up[i],&len)!=OGS_OK)goto fail;
+        bc=&r->bearer_contexts_to_be_modified[i++];bc->presence=1;bc->eps_bearer_id.presence=1;bc->eps_bearer_id.u8=b->ebi;
+        bc->s4_u_sgsn_f_teid.presence=1;bc->s4_u_sgsn_f_teid.data=&up[i-1];bc->s4_u_sgsn_f_teid.len=len;
+    }
+    packet=i ? ogs_gtp2_build_msg(m) : NULL;if(!packet)goto fail;
+    xact=ogs_gtp_xact_local_create(sess->gnode,&m->h,packet,sess_timeout,OGS_UINT_TO_POINTER(sess->id));
+    if(!xact)goto fail;
+    xact->local_teid=sess->sgw_s5c_teid;ogs_gtp_xact_associate(s11,xact);
+    ogs_free(m);return ogs_gtp_xact_commit(xact)==OGS_OK;
+fail:
+    ogs_free(m);return false;
+}
 
 static uint8_t gtp_cause_from_pfcp(uint8_t pfcp_cause)
 {
@@ -352,6 +382,16 @@ void sgwc_sxa_handle_session_establishment_response(
         indication = create_session_request->indication_flags.data;
     }
 
+    if(sgwc_n26_preparation_indicated(create_session_request)) {
+        sgwc_ue=sgwc_ue_find_by_id(sess->sgwc_ue_id);
+        if(!sgwc_ue){ogs_error("N26 target SGW owner disappeared after N4 establishment");return;}
+        if(!sgwc_n26_preparation_valid(create_session_request)) {
+            ogs_gtp_send_error_message(s11_xact,sgwc_ue->mme_s11_teid,OGS_GTP2_CREATE_SESSION_RESPONSE_TYPE,OGS_GTP2_CAUSE_MANDATORY_IE_INCORRECT);return;
+        }
+        sess->n26_connected_target=true;
+        ogs_info("N26 target SGW preparation confirmed; PGW access not modified");
+        sgwc_gtp_send_create_session_response(sess,s11_xact);return;
+    }
     if (indication && indication->operation_indication) {
         ogs_gtp2_message_t send_message;
         ogs_gtp2_modify_bearer_request_t *modify_bearer_request =
@@ -371,6 +411,11 @@ void sgwc_sxa_handle_session_establishment_response(
 
         /* Send Control Plane(DL) : SGW-S5C */
         modify_bearer_request->sender_f_teid_for_control_plane.presence = 1;
+        /* Idle NR->EPS also commits at the H-SMF. Preserve the real target
+         * location from the MME's S11 request when converting it to S8;
+         * never synthesize a location or relax the home commit precheck. */
+        modify_bearer_request->user_location_information =
+            create_session_request->user_location_information;
         modify_bearer_request->sender_f_teid_for_control_plane.
             data = &sgw_s5c_teid;
         modify_bearer_request->sender_f_teid_for_control_plane.
@@ -1190,6 +1235,11 @@ void sgwc_sxa_handle_session_modification_response(
             ogs_expect(rv == OGS_OK);
 
         } else if (flags & OGS_PFCP_MODIFY_DL_ONLY) {
+            if(sess->n26_connected_target) {
+                if(!recv_message || !n26_target_commit(sess,s11_xact,&recv_message->modify_bearer_request))
+                    ogs_error("N26 target SGW commit dispatch unconfirmed; target resources retained");
+                return;
+            }
             if (SGWC_SESSION_SYNC_DONE(sgwc_ue,
                     OGS_PFCP_SESSION_MODIFICATION_REQUEST_TYPE, flags)) {
                 ogs_gtp2_modify_bearer_request_t *gtp_req = NULL;
@@ -1397,6 +1447,8 @@ void sgwc_sxa_handle_session_deletion_response(
     int rv;
     uint8_t cause_value = 0;
     uint32_t teid = 0;
+    bool local_scope_delete = false;
+    ogs_gtp2_cause_t local_delete_cause = {0};
 
     sgwc_ue_t *sgwc_ue = NULL;
 
@@ -1437,6 +1489,7 @@ void sgwc_sxa_handle_session_deletion_response(
          * 1. MME sends Delete Session Request to SGW-C
          * 2. SGW-C sends Delete Session Response to MME.
          */
+        local_scope_delete = true;
         gtp_message->h.type = OGS_GTP2_DELETE_SESSION_RESPONSE_TYPE;
     }
 
@@ -1490,6 +1543,18 @@ void sgwc_sxa_handle_session_deletion_response(
          * If gtp_message->h.type == OGS_GTP2_DELETE_BEARER_RESPONSE_TYPE
          * Then gtp_xact is S5C-XACT
          */
+        if (local_scope_delete) {
+            /* The retained packet is an S11 request, not a PGW response.
+             * Reinterpreting its fields as a response emits request IEs and
+             * no Cause. Only the accepted PFCP result above authorizes this
+             * new success response; preserve forwarded PGW replies as-is. */
+            memset(&gtp_message->delete_session_response, 0,
+                    sizeof(gtp_message->delete_session_response));
+            local_delete_cause.value = OGS_GTP2_CAUSE_REQUEST_ACCEPTED;
+            gtp_message->delete_session_response.cause.presence = 1;
+            gtp_message->delete_session_response.cause.data = &local_delete_cause;
+            gtp_message->delete_session_response.cause.len = sizeof(local_delete_cause);
+        }
         gtp_message->h.teid = teid;
 
         pkbuf = ogs_gtp2_build_msg(gtp_message);

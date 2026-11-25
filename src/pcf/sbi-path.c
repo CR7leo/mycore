@@ -18,6 +18,7 @@
  */
 
 #include "sbi-path.h"
+#include "npcf-handler.h"
 
 int pcf_sbi_open(void)
 {
@@ -252,15 +253,51 @@ static int client_notify_cb(
     return OGS_OK;
 }
 
+typedef struct {
+    char *app_session_id;
+    char *sm_policy_id;
+    ogs_pool_id_t stream_id;
+} pcf_delete_notify_t;
+
 static int client_delete_notify_cb(
         int status, ogs_sbi_response_t *response, void *data)
 {
-    pcf_app_t *app_session = data;
+    pcf_delete_notify_t *pending = data;
+    pcf_app_t *app;
+    ogs_sbi_stream_t *stream;
+    bool accepted = false;
 
-    ogs_assert(app_session);
-    client_notify_cb(status, response, data);
+    ogs_assert(pending);
+    if (status == OGS_OK && response) {
+        accepted = response->status == OGS_SBI_HTTP_STATUS_NO_CONTENT ||
+            response->status == OGS_SBI_HTTP_STATUS_NOT_FOUND;
+    }
+    if (response) ogs_sbi_response_free(response);
 
-    pcf_app_remove(app_session);
+    /* A transport callback may arrive after the parent session was deleted.
+     * Never keep a pool pointer across that asynchronous boundary. */
+    app = pcf_app_find_by_app_session_id(pending->app_session_id);
+    if (app && strcmp(app->sess->sm_policy_id, pending->sm_policy_id))
+        app = NULL;
+    if (app) {
+        app->delete_pending = false;
+        if (accepted) pcf_app_remove(app);
+    } else {
+        accepted = true; /* The original logical resource has already gone. */
+    }
+    stream = ogs_sbi_stream_find_by_id(pending->stream_id);
+    if (stream) {
+        if (accepted)
+            ogs_sbi_send_http_status_no_content(stream);
+        else
+            ogs_sbi_server_send_error(stream,
+                    OGS_SBI_HTTP_STATUS_SERVICE_UNAVAILABLE, NULL,
+                    "SMF did not accept policy removal; retry this resource",
+                    NULL, NULL);
+    }
+    ogs_free(pending->app_session_id);
+    ogs_free(pending->sm_policy_id);
+    ogs_free(pending);
 
     return OGS_OK;
 }
@@ -290,8 +327,8 @@ bool pcf_sbi_send_am_policy_control_notify(pcf_ue_am_t *pcf_ue_am)
     return rc;
 }
 
-bool pcf_sbi_send_smpolicycontrol_create_response(
-        pcf_sess_t *sess, ogs_sbi_stream_t *stream)
+static bool send_smpolicycontrol_response(
+        pcf_sess_t *sess, ogs_sbi_stream_t *stream, int response_status)
 {
     int i, rv, status = 0;
     char *strerror = NULL;
@@ -547,14 +584,14 @@ bool pcf_sbi_send_smpolicycontrol_create_response(
 
     memset(&sendmsg, 0, sizeof(sendmsg));
     sendmsg.SmPolicyDecision = &SmPolicyDecision;
-    sendmsg.http.location = ogs_sbi_server_uri(server, &header);
+    if (response_status == OGS_SBI_HTTP_STATUS_CREATED)
+        sendmsg.http.location = ogs_sbi_server_uri(server, &header);
 
-    response = ogs_sbi_build_response(
-            &sendmsg, OGS_SBI_HTTP_STATUS_CREATED);
+    response = ogs_sbi_build_response(&sendmsg, response_status);
     ogs_assert(response);
     ogs_assert(true == ogs_sbi_server_send_response(stream, response));
 
-    ogs_free(sendmsg.http.location);
+    if (sendmsg.http.location) ogs_free(sendmsg.http.location);
 
     OpenAPI_list_for_each(SessRuleList, node) {
         SessRuleMap = node->data;
@@ -605,9 +642,12 @@ bool pcf_sbi_send_smpolicycontrol_create_response(
     if (SmPolicyDecision.supp_feat)
         ogs_free(SmPolicyDecision.supp_feat);
 
-    pcf_metrics_inst_by_slice_add(
-            sess->home.presence == true ? &sess->home.plmn_id : NULL,
-            &sess->s_nssai, PCF_METR_CTR_PA_POLICYSMASSOSUCC, 1);
+    if (response_status == OGS_SBI_HTTP_STATUS_CREATED && !sess->policy_ready) {
+        pcf_metrics_inst_by_slice_add(
+                sess->home.presence == true ? &sess->home.plmn_id : NULL,
+                &sess->s_nssai, PCF_METR_CTR_PA_POLICYSMASSOSUCC, 1);
+        sess->policy_ready = true;
+    }
 
     OGS_SESSION_DATA_FREE(&session_data);
 
@@ -624,6 +664,18 @@ cleanup:
     OGS_SESSION_DATA_FREE(&session_data);
 
     return false;
+}
+
+bool pcf_sbi_send_smpolicycontrol_create_response(
+        pcf_sess_t *sess, ogs_sbi_stream_t *stream)
+{
+    return send_smpolicycontrol_response(sess, stream, OGS_SBI_HTTP_STATUS_CREATED);
+}
+
+bool pcf_sbi_send_smpolicycontrol_update_response(
+        pcf_sess_t *sess, ogs_sbi_stream_t *stream)
+{
+    return send_smpolicycontrol_response(sess, stream, OGS_SBI_HTTP_STATUS_OK);
 }
 
 bool pcf_sbi_send_smpolicycontrol_update_notify(
@@ -653,11 +705,107 @@ bool pcf_sbi_send_smpolicycontrol_update_notify(
     return rc;
 }
 
+typedef struct {
+    char *sm_policy_id;
+    ogs_pool_id_t stream_id;
+    OpenAPI_sm_policy_context_data_t *context;
+    bool removing_binding;
+} pcf_policy_recovery_t;
+
+static int client_policy_recovery_cb(
+        int status, ogs_sbi_response_t *response, void *data)
+{
+    pcf_policy_recovery_t *pending = data;
+    pcf_sess_t *sess = pcf_sess_find_by_sm_policy_id(pending->sm_policy_id);
+    ogs_sbi_stream_t *stream = ogs_sbi_stream_find_by_id(pending->stream_id);
+    int code = status == OGS_OK && response ? response->status : 0;
+    if (response) ogs_sbi_response_free(response);
+    if (stream && sess && code == OGS_SBI_HTTP_STATUS_NOT_FOUND &&
+        !pending->removing_binding && PCF_BINDING_ASSOCIATED(sess) &&
+        strcmp(pending->context->ipv4_address,sess->ipv4addr_string)) {
+        ogs_sbi_request_t *request = pcf_nbsf_management_build_de_register(sess,NULL);
+        pending->removing_binding = true;
+        if (request) {
+            bool sent = ogs_sbi_send_request_to_client(sess->binding.client,
+                    client_policy_recovery_cb,request,pending);
+            ogs_sbi_request_free(request);
+            if (sent) return OGS_OK;
+        }
+        code = 0;
+    }
+    if (sess) sess->recovery_pending = false;
+    if (stream && sess && (code == OGS_SBI_HTTP_STATUS_NOT_FOUND ||
+            (pending->removing_binding && code == OGS_SBI_HTTP_STATUS_NO_CONTENT))) {
+        ogs_sbi_message_t message;
+        pcf_app_t *app;
+        /* Only a definitive response from the original SMF callback permits
+         * retirement. Silence or a 5xx must never steal an active policy. */
+        ogs_list_for_each(&sess->app_list, app)
+            pcf_sbi_send_policyauthorization_terminate_notify(app);
+        pcf_app_remove_all(sess);
+        if (pending->removing_binding) PCF_BINDING_CLEAR(sess);
+        pcf_sess_rotate_policy_id(sess);
+        sess->policy_ready = false;
+        memset(&message, 0, sizeof(message));
+        message.SmPolicyContextData = pending->context;
+        if (!pcf_npcf_smpolicycontrol_handle_create(sess, stream, &message))
+            PCF_SESS_CLEAR(sess);
+    } else if (stream) {
+        ogs_sbi_server_send_error(stream,
+                code == OGS_SBI_HTTP_STATUS_NO_CONTENT ?
+                    OGS_SBI_HTTP_STATUS_CONFLICT : OGS_SBI_HTTP_STATUS_SERVICE_UNAVAILABLE,
+                NULL, "Original SMF policy is active or its state is unconfirmed",
+                NULL, NULL);
+    }
+    OpenAPI_sm_policy_context_data_free(pending->context);
+    ogs_free(pending->sm_policy_id);
+    ogs_free(pending);
+    return OGS_OK;
+}
+
+void pcf_sbi_recover_smpolicy(pcf_sess_t *sess, ogs_sbi_stream_t *stream,
+        OpenAPI_sm_policy_context_data_t *context)
+{
+    pcf_policy_recovery_t *pending;
+    OpenAPI_sm_policy_decision_t decision;
+    ogs_sbi_request_t *request;
+    bool sent = false;
+    if (sess->recovery_pending || !sess->policy_ready) {
+        ogs_sbi_server_send_error(stream, OGS_SBI_HTTP_STATUS_SERVICE_UNAVAILABLE,
+                NULL, "SM policy recovery is already in progress", NULL, NULL);
+        return;
+    }
+    pending = ogs_calloc(1, sizeof(*pending));
+    ogs_assert(pending);
+    pending->context = OpenAPI_sm_policy_context_data_copy(NULL, context);
+    pending->sm_policy_id = ogs_strdup(sess->sm_policy_id);
+    pending->stream_id = ogs_sbi_id_from_stream(stream);
+    ogs_assert(pending->context && pending->sm_policy_id);
+    memset(&decision, 0, sizeof(decision));
+    request = pcf_nsmf_callback_build_smpolicycontrol_update(sess, &decision);
+    if (request) {
+        sess->recovery_pending = true;
+        sent = ogs_sbi_send_request_to_client(sess->nsmf.client,
+                client_policy_recovery_cb, request, pending);
+        ogs_sbi_request_free(request);
+    }
+    if (!sent) {
+        sess->recovery_pending = false;
+        OpenAPI_sm_policy_context_data_free(pending->context);
+        ogs_free(pending->sm_policy_id);
+        ogs_free(pending);
+        ogs_sbi_server_send_error(stream, OGS_SBI_HTTP_STATUS_SERVICE_UNAVAILABLE,
+                NULL, "Cannot verify the original SMF policy", NULL, NULL);
+    }
+}
+
 bool pcf_sbi_send_smpolicycontrol_delete_notify(
         pcf_sess_t *sess, pcf_app_t *app_session,
-        OpenAPI_sm_policy_decision_t *SmPolicyDecision)
+        OpenAPI_sm_policy_decision_t *SmPolicyDecision,
+        ogs_sbi_stream_t *stream)
 {
     bool rc;
+    pcf_delete_notify_t *pending;
     ogs_sbi_request_t *request = NULL;
     ogs_sbi_client_t *client = NULL;
 
@@ -672,11 +820,21 @@ bool pcf_sbi_send_smpolicycontrol_delete_notify(
         return false;
     }
 
+    pending = ogs_calloc(1, sizeof(*pending));
+    ogs_assert(pending);
+    pending->app_session_id = ogs_strdup(app_session->app_session_id);
+    pending->sm_policy_id = ogs_strdup(sess->sm_policy_id);
+    pending->stream_id = ogs_sbi_id_from_stream(stream);
+    ogs_assert(pending->app_session_id && pending->sm_policy_id);
+    app_session->delete_pending = true;
     rc = ogs_sbi_send_request_to_client(
-            client, client_delete_notify_cb, request, app_session);
+            client, client_delete_notify_cb, request, pending);
     if (rc == false) {
         ogs_error("ogs_sbi_send_request_to_client() failed");
-        pcf_app_remove(app_session);
+        app_session->delete_pending = false;
+        ogs_free(pending->app_session_id);
+        ogs_free(pending->sm_policy_id);
+        ogs_free(pending);
     }
 
     ogs_sbi_request_free(request);

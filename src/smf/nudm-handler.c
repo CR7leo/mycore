@@ -19,6 +19,7 @@
 
 #include "nudm-handler.h"
 #include "sbi-path.h"
+#include "n26-native.h"
 
 bool smf_nudm_sdm_handle_get(smf_sess_t *sess, ogs_sbi_stream_t *stream,
         ogs_sbi_message_t *recvmsg)
@@ -472,6 +473,7 @@ bool smf_nudm_sdm_handle_subscription(smf_sess_t *sess, ogs_sbi_stream_t *stream
     UDM_SDM_STORE(sess, header.uri, message.h.resource.component[2]);
 
     ogs_sbi_header_free(&header);
+    if(smf_n26_native_sdm_pending(sess))return true;
 
 
     /*********************************************************************
@@ -495,6 +497,7 @@ cleanup:
     ogs_assert(strerror);
 
     ogs_error("%s", strerror);
+    if(smf_n26_native_sdm_pending(sess)){ogs_free(strerror);return false;}
     ogs_assert(true ==
         ogs_sbi_server_send_error(stream, OGS_SBI_HTTP_STATUS_BAD_REQUEST,
             recvmsg, strerror, NULL, NULL));

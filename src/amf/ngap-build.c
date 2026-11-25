@@ -18,6 +18,7 @@
  */
 
 #include "ngap-build.h"
+#include "n26-mapped.h"
 
 static void ngap_build_plmn_support_list(NGAP_PLMNSupportList_t *PLMNSupportList)
 {
@@ -2566,6 +2567,7 @@ ogs_pkbuf_t *ngap_build_handover_request(ran_ue_t *target_ue)
 
     amf_ue_t *amf_ue = NULL;
     amf_sess_t *sess = NULL;
+    amf_n26_mapped_t *mapped = NULL;
 
     NGAP_NGAP_PDU_t pdu;
     NGAP_InitiatingMessage_t *initiatingMessage = NULL;
@@ -2589,6 +2591,8 @@ ogs_pkbuf_t *ngap_build_handover_request(ran_ue_t *target_ue)
     ogs_assert(target_ue);
     amf_ue = amf_ue_find_by_id(target_ue->amf_ue_id);
     ogs_assert(amf_ue);
+    if(amf_ue->n26_target && amf_ue->handover.type==NGAP_HandoverType_eps_to_5gs)
+        mapped=amf_ue->n26_mapped;
 
     ogs_debug("HandoverRequest");
 
@@ -2745,13 +2749,29 @@ ogs_pkbuf_t *ngap_build_handover_request(ran_ue_t *target_ue)
     ogs_assert(SecurityContext);
     ie->value.choice.SecurityContext = SecurityContext;
 
-    SecurityContext->nextHopChainingCount = amf_ue->nhcc;
+    SecurityContext->nextHopChainingCount = mapped ? 0 : amf_ue->nhcc;
     SecurityContext->nextHopNH.size = OGS_SHA256_DIGEST_SIZE;
     SecurityContext->nextHopNH.buf =
         CALLOC(SecurityContext->nextHopNH.size, sizeof(uint8_t));
     SecurityContext->nextHopNH.bits_unused = 0;
     memcpy(SecurityContext->nextHopNH.buf,
-            amf_ue->nh, SecurityContext->nextHopNH.size);
+            mapped ? mapped->temporary_kgnb : amf_ue->nh, SecurityContext->nextHopNH.size);
+
+    if(mapped) {
+        ie=CALLOC(1,sizeof(*ie));ogs_assert(ie);
+        ie->id=NGAP_ProtocolIE_ID_id_NewSecurityContextInd;ie->criticality=NGAP_Criticality_reject;
+        ie->value.present=NGAP_HandoverRequestIEs__value_PR_NewSecurityContextInd;
+        ie->value.choice.NewSecurityContextInd=CALLOC(1,sizeof(*ie->value.choice.NewSecurityContextInd));
+        ogs_assert(ie->value.choice.NewSecurityContextInd);
+        *ie->value.choice.NewSecurityContextInd=NGAP_NewSecurityContextInd_true;
+        ASN_SEQUENCE_ADD(HandoverRequest->protocolIEs,ie);
+        ie=CALLOC(1,sizeof(*ie));ogs_assert(ie);
+        ie->id=NGAP_ProtocolIE_ID_id_NASC;ie->criticality=NGAP_Criticality_reject;
+        ie->value.present=NGAP_HandoverRequestIEs__value_PR_NAS_PDU;
+        ie->value.choice.NAS_PDU=CALLOC(1,sizeof(*ie->value.choice.NAS_PDU));ogs_assert(ie->value.choice.NAS_PDU);
+        ogs_asn_buffer_to_OCTET_STRING(mapped->nasc,sizeof(mapped->nasc),ie->value.choice.NAS_PDU);
+        ASN_SEQUENCE_ADD(HandoverRequest->protocolIEs,ie);
+    }
 
     ogs_list_for_each(&amf_ue->sess_list, sess) {
         OCTET_STRING_t *transfer = NULL;

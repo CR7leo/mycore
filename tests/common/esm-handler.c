@@ -84,6 +84,9 @@ void testesm_handle_activate_default_eps_bearer_context_request(
         bearer = test_bearer_add(sess, message->esm.h.eps_bearer_identity);
     ogs_assert(bearer);
 
+    bearer->received_qci = activate_default_eps_bearer_context_request->eps_qos.qci;
+    bearer->received_eps_qos = activate_default_eps_bearer_context_request->eps_qos;
+
     switch (pdn_address->pdn_type) {
     case OGS_PDU_SESSION_TYPE_IPV4:
         sess->ue_ip.ipv4 = 1;
@@ -138,6 +141,8 @@ void testesm_handle_activate_dedicated_eps_bearer_context_request(
     if (!bearer)
         bearer = test_bearer_add(sess, message->esm.h.eps_bearer_identity);
     ogs_assert(bearer);
+    bearer->received_qci = activate_dedicated_eps_bearer_context_request->eps_qos.qci;
+    bearer->received_eps_qos = activate_dedicated_eps_bearer_context_request->eps_qos;
 }
 
 void testesm_handle_modify_eps_bearer_context_request(
@@ -158,6 +163,10 @@ void testesm_handle_modify_eps_bearer_context_request(
     ogs_assert(sess);
 
     ogs_assert(sess->pti == message->esm.h.procedure_transaction_identity);
+    if(message->esm.modify_eps_bearer_context_request.presencemask & OGS_NAS_EPS_MODIFY_EPS_BEARER_CONTEXT_REQUEST_NEW_EPS_QOS_PRESENT) {
+        bearer->received_eps_qos=message->esm.modify_eps_bearer_context_request.new_eps_qos;
+        bearer->received_qci=bearer->received_eps_qos.qci;
+    }
 }
 
 void testesm_handle_deactivate_eps_bearer_context_request(

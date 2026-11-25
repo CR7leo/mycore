@@ -1,0 +1,13 @@
+{
+  "upstream": "https://github.com/open5gs/freeDiameter.git",
+  "base": "13f5a5996b5fa1a46ed780635c7fc6fcd09b4290",
+  "patch_sha256": "080fb973179743d5ba8ba55c6fdc570fedbc3e3f990821a2c8a3100dbfa8c75e",
+  "files": {
+    "libfdcore/cnxctx.c": "3f3d4678dfebb60e285933d21958d0a7368cc9c39e071c29bdb4be7f284b1dc1",
+    "libfdcore/server.c": "ae28f3d9d41fb0a8d132180dbf5804248ba4af4c3d5111a7059911729401f13d",
+    "meson.build": "0c6571259598a6de99a88ac16b25afe15be4f3a8d8c9b0ec06ae8aa28306d60d",
+    "extensions/meson.build": "3786e4b3062a59955e2efed71a739305c9cf8c70c1389f513c468394e80810be",
+    "extensions/test_app/meson.build": "bd33d28d0da29bce7ad53a011d4d36ee3db1791e5c630f0eb80cfabc78feb609",
+    "freeDiameterd/meson.build": "d4be795c64b95147cc5bb761463ccd200b61ff9559ceb5e105ec52912b67c55e"
+  }
+}

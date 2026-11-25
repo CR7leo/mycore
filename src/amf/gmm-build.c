@@ -19,6 +19,7 @@
 
 #include "nas-security.h"
 #include "gmm-build.h"
+#include "ogs-gtp.h"
 #include "amf-sm.h"
 
 #undef OGS_LOG_DOMAIN
@@ -226,7 +227,7 @@ ogs_pkbuf_t *gmm_build_service_accept(amf_ue_t *amf_ue)
         OGS_NAS_EXTENDED_PROTOCOL_DISCRIMINATOR_5GMM;
     message.gmm.h.message_type = OGS_NAS_5GS_SERVICE_ACCEPT;
 
-    if (amf_ue->nas.present.pdu_session_status) {
+    if (amf_ue->nas.present.pdu_session_status || amf_ue->lost_pdu_session_mask) {
         service_accept->presencemask |=
             OGS_NAS_5GS_SERVICE_ACCEPT_PDU_SESSION_STATUS_PRESENT;
         pdu_session_status->length = 2;
@@ -463,6 +464,17 @@ ogs_pkbuf_t *gmm_build_security_mode_command(amf_ue_t *amf_ue)
 
     security_mode_command->presencemask |=
         OGS_NAS_5GS_SECURITY_MODE_COMMAND_IMEISV_REQUEST_PRESENT;
+    if (ogs_n26_peer()) {
+        uint8_t mask = amf_ue->ue_security_capability.eutra_ia;
+        amf_ue->n26_eps_int = (mask & 0x20) ? 2 : (mask & 0x40) ? 1 : (mask & 0x10) ? 3 : 0;
+        amf_ue->n26_eps_enc = 0;
+        if (amf_ue->n26_eps_int) {
+            security_mode_command->presencemask |=
+                OGS_NAS_5GS_SECURITY_MODE_COMMAND_SELECTED_EPS_NAS_SECURITY_ALGORITHMS_PRESENT;
+            security_mode_command->selected_eps_nas_security_algorithms.type_of_integrity_protection_algorithm = amf_ue->n26_eps_int;
+            security_mode_command->selected_eps_nas_security_algorithms.type_of_ciphering_algorithm = 0;
+        }
+    }
     imeisv_request->type = OGS_NAS_IMEISV_TYPE;
     imeisv_request->value = OGS_NAS_IMEISV_REQUESTED;
 
@@ -717,6 +729,7 @@ static uint16_t get_pdu_session_status(amf_ue_t *amf_ue)
         psimask |= (1 << sess->psi);
     }
 
+    psimask &= ~amf_ue->lost_pdu_session_mask;
     status |= (psimask << 8);
     status |= (psimask >> 8);
 
@@ -737,6 +750,7 @@ static uint16_t get_pdu_session_reactivation_result(amf_ue_t *amf_ue)
             psimask |= (1 << sess->psi);
     }
 
+    psimask |= amf_ue->lost_pdu_session_mask & amf_ue->service_requested_pdu_mask;
     status |= (psimask << 8);
     status |= (psimask >> 8);
 

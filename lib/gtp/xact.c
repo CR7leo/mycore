@@ -796,6 +796,21 @@ int ogs_gtp_xact_commit(ogs_gtp_xact_t *xact)
     return OGS_OK;
 }
 
+int ogs_gtp_xact_commit_context_error(ogs_gtp_xact_t *xact)
+{
+    if (!xact || xact->gtp_version != 2 || xact->step != 2 ||
+        xact->seq[1].type != OGS_GTP2_CONTEXT_RESPONSE_TYPE) return OGS_ERROR;
+    if (xact->org == OGS_GTP_LOCAL_ORIGINATOR) {
+        ogs_gtp_xact_delete(xact);
+        return OGS_OK;
+    }
+    /* Keep the response for duplicate requests, but do not await an ACK. */
+    ogs_timer_stop(xact->tm_response);
+    ogs_timer_start(xact->tm_holding,
+            ogs_local_conf()->time.message.gtp.t3_holding_duration);
+    return ogs_gtp_sendto(xact->gnode, xact->seq[1].pkbuf);
+}
+
 static void response_timeout(void *data)
 {
     char buf[OGS_ADDRSTRLEN];
@@ -1036,7 +1051,9 @@ int ogs_gtp_xact_receive(
         list = &gnode->local_list;
         break;
     case GTP_XACT_FINAL_STAGE:
-        if (xid & OGS_GTP_CMD_XACT_ID) {
+        if (type == OGS_GTP2_CONTEXT_ACKNOWLEDGE_TYPE) {
+            list = &gnode->remote_list;
+        } else if (xid & OGS_GTP_CMD_XACT_ID) {
             if (type == OGS_GTP2_MODIFY_BEARER_FAILURE_INDICATION_TYPE ||
                 type == OGS_GTP2_DELETE_BEARER_FAILURE_INDICATION_TYPE ||
                 type == OGS_GTP2_BEARER_RESOURCE_FAILURE_INDICATION_TYPE) {
@@ -1179,7 +1196,14 @@ static ogs_gtp_xact_stage_t ogs_gtp2_xact_get_stage(uint8_t type, uint32_t xid)
     case OGS_GTP2_PGW_RESTART_NOTIFICATION_TYPE:
     case OGS_GTP2_UPDATE_PDN_CONNECTION_SET_REQUEST_TYPE:
     case OGS_GTP2_MODIFY_ACCESS_BEARERS_REQUEST_TYPE:
+    case OGS_GTP2_CONTEXT_REQUEST_TYPE:
+    case OGS_GTP2_FORWARD_RELOCATION_REQUEST_TYPE:
+    case OGS_GTP2_FORWARD_RELOCATION_COMPLETE_NOTIFICATION_TYPE:
+    case OGS_GTP2_RELOCATION_CANCEL_REQUEST_TYPE:
         stage = GTP_XACT_INITIAL_STAGE;
+        break;
+    case OGS_GTP2_CONTEXT_RESPONSE_TYPE:
+        stage = GTP_XACT_INTERMEDIATE_STAGE;
         break;
     case OGS_GTP2_CREATE_BEARER_REQUEST_TYPE:
     case OGS_GTP2_UPDATE_BEARER_REQUEST_TYPE:
@@ -1215,6 +1239,10 @@ static ogs_gtp_xact_stage_t ogs_gtp2_xact_get_stage(uint8_t type, uint32_t xid)
     case OGS_GTP2_PGW_RESTART_NOTIFICATION_ACKNOWLEDGE_TYPE:
     case OGS_GTP2_UPDATE_PDN_CONNECTION_SET_RESPONSE_TYPE:
     case OGS_GTP2_MODIFY_ACCESS_BEARERS_RESPONSE_TYPE:
+    case OGS_GTP2_CONTEXT_ACKNOWLEDGE_TYPE:
+    case OGS_GTP2_FORWARD_RELOCATION_RESPONSE_TYPE:
+    case OGS_GTP2_FORWARD_RELOCATION_COMPLETE_ACKNOWLEDGE_TYPE:
+    case OGS_GTP2_RELOCATION_CANCEL_RESPONSE_TYPE:
         stage = GTP_XACT_FINAL_STAGE;
         break;
 

@@ -254,7 +254,7 @@ void esm_state_inactive(ogs_fsm_t *s, mme_event_t *e)
 
                 r = nas_eps_send_pdn_connectivity_reject(sess,
                         OGS_NAS_ESM_CAUSE_ESM_INFORMATION_NOT_RECEIVED,
-                        e->create_action);
+                        sess->esm_information_create_action);
                 ogs_expect(r == OGS_OK);
                 ogs_assert(r != OGS_ERROR);
             } else {

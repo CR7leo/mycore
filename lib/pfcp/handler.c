@@ -19,6 +19,17 @@
 
 #include "ogs-pfcp.h"
 
+/* Cached replies belong to the peer's previous recovery epoch. A restarted
+ * SMF may reuse a sequence number; replaying an old establishment response
+ * would give it the previous CP F-SEID and stall a newly created session. */
+static void clear_remote_transactions(ogs_pfcp_node_t *node,
+        ogs_pfcp_xact_t *current)
+{
+    ogs_pfcp_xact_t *xact, *next;
+    ogs_list_for_each_safe(&node->remote_list, next, xact)
+        if (xact != current) ogs_pfcp_xact_delete(xact);
+}
+
 bool ogs_pfcp_handle_heartbeat_request(
         ogs_pfcp_node_t *node, ogs_pfcp_xact_t *xact,
         ogs_pfcp_heartbeat_request_t *req)
@@ -39,6 +50,7 @@ bool ogs_pfcp_handle_heartbeat_request(
         ogs_error("Remote PFCP restarted [%u<%u] in Heartbeat REQ",
             node->remote_recovery, req->recovery_time_stamp.u32);
         node->restoration_required = true;
+        clear_remote_transactions(node, xact);
     } else if (node->remote_recovery > req->recovery_time_stamp.u32) {
         ogs_error("Invalid Recovery Time Stamp [%u>%u] in Heartbeat REQ",
         node->remote_recovery, req->recovery_time_stamp.u32);
@@ -76,6 +88,7 @@ bool ogs_pfcp_handle_heartbeat_response(
         ogs_error("Remote PFCP restarted [%u<%u] in Heartbeat RSP",
             node->remote_recovery, rsp->recovery_time_stamp.u32);
         node->restoration_required = true;
+        clear_remote_transactions(node, NULL);
     } else if (node->remote_recovery > rsp->recovery_time_stamp.u32) {
         ogs_error("Invalid Recovery Time Stamp [%u>%u] in Heartbeat RSP",
         node->remote_recovery, rsp->recovery_time_stamp.u32);
@@ -259,7 +272,8 @@ bool ogs_pfcp_up_handle_pdr(
         sendhdr.type = type;
         sendhdr.teid = far->outer_header_creation.teid;
 
-        if (pdr->qer && pdr->qer->qfi) {
+        if (pdr->qer && pdr->qer->qfi &&
+            !(far->dst_if_type_presence && far->dst_if_type == OGS_PFCP_3GPP_INTERFACE_TYPE_S5_S8_U)) {
             sendhdr.pdu_type =
                 OGS_GTP2_EXTENSION_HEADER_PDU_TYPE_DL_PDU_SESSION_INFORMATION;
             sendhdr.qos_flow_identifier = pdr->qer->qfi;
@@ -1029,6 +1043,9 @@ ogs_pfcp_pdr_t *ogs_pfcp_handle_update_pdr(ogs_pfcp_sess_t *sess,
 
         if (message->pdi.qfi.presence) {
             pdr->qfi = message->pdi.qfi.u8;
+        } else if (message->pdi.source_interface_type.presence &&
+            message->pdi.source_interface_type.u8 == OGS_PFCP_3GPP_INTERFACE_TYPE_S5_S8_U) {
+            pdr->qfi = 0;
         }
     }
 
@@ -1442,6 +1459,9 @@ ogs_pfcp_qer_t *ogs_pfcp_handle_update_qer(ogs_pfcp_sess_t *sess,
             return NULL;
         }
     }
+
+    if (message->qos_flow_identifier.presence)
+        qer->qfi = message->qos_flow_identifier.u8;
 
     return qer;
 }

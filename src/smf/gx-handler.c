@@ -32,17 +32,6 @@ uint32_t smf_gx_handle_cca_initial_request(
 {
     int i;
 
-    smf_bearer_t *bearer = NULL;
-
-    ogs_pfcp_pdr_t *dl_pdr = NULL;
-    ogs_pfcp_pdr_t *ul_pdr = NULL;
-    ogs_pfcp_far_t *dl_far = NULL;
-    ogs_pfcp_qer_t *qer = NULL;
-
-    ogs_pfcp_pdr_t *cp2up_pdr = NULL;
-    ogs_pfcp_pdr_t *up2cp_pdr = NULL;
-    ogs_pfcp_far_t *up2cp_far = NULL;
-
     ogs_assert(sess);
     ogs_assert(gx_message);
     ogs_assert(gtp_xact);
@@ -104,6 +93,23 @@ uint32_t smf_gx_handle_cca_initial_request(
 
         sess->gtp.create_session_response_bearer_qos = true;
     }
+
+    return smf_epc_prepare_default_bearer(sess) ?
+        ER_DIAMETER_SUCCESS : ER_DIAMETER_UNABLE_TO_COMPLY;
+}
+
+bool smf_epc_prepare_default_bearer(smf_sess_t *sess)
+{
+    smf_bearer_t *bearer = NULL;
+
+    ogs_pfcp_pdr_t *dl_pdr = NULL;
+    ogs_pfcp_pdr_t *ul_pdr = NULL;
+    ogs_pfcp_far_t *dl_far = NULL;
+    ogs_pfcp_qer_t *qer = NULL;
+
+    ogs_pfcp_pdr_t *cp2up_pdr = NULL;
+    ogs_pfcp_pdr_t *up2cp_pdr = NULL;
+    ogs_pfcp_far_t *up2cp_far = NULL;
 
     bearer = smf_default_bearer_in_sess(sess);
     ogs_assert(bearer);
@@ -239,7 +245,7 @@ uint32_t smf_gx_handle_cca_initial_request(
         ogs_pfcp_pdr_associate_qer(dl_pdr, qer);
         ogs_pfcp_pdr_associate_qer(ul_pdr, qer);
     }
-    return ER_DIAMETER_SUCCESS;
+    return true;
 }
 
 uint32_t smf_gx_handle_cca_termination_request(

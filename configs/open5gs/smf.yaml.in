@@ -9,6 +9,9 @@ global:
 #    peer: 64
 
 smf:
+# Optional IPv4/default-bearer idle N26 at a common SMF/PGW anchor.
+# Configure an unambiguous APN/DNN -> S-NSSAI mapping in smf.info as well.
+#  n26: true
   sbi:
     server:
       - address: 127.0.0.4

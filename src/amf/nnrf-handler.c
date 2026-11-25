@@ -21,6 +21,8 @@
 #include "nas-path.h"
 #include "ngap-path.h"
 #include "nnrf-handler.h"
+#include "n26-target-ingress.h"
+#include "n26.h"
 
 
 static bool amf_nnrf_try_old_amf_discovery_fallback(
@@ -96,6 +98,14 @@ static void amf_nnrf_send_session_failure_to_ran(
         ogs_error("[%s:%s:%d:%d] AMF-UE mismatched [%d!=%d]",
                 amf_ue->supi, amf_ue->suci, sess->psi, sess->pti,
                 amf_ue->id, ran_ue->amf_ue_id);
+        return;
+    }
+
+    if (amf_ue->n26_pending) {
+        /* Failure of one imported member ends this registration attempt.
+         * An NGAP transport error alone must not leave UE registration
+         * waiting for members whose resource result is unknown. */
+        amf_n26_fail_session(sess);
         return;
     }
 
@@ -202,6 +212,13 @@ void amf_nnrf_handle_nf_discover(
     nf_instance = ogs_sbi_nf_instance_find_by_discovery_param(
                     target_nf_type, requester_nf_type, discovery_option);
     if (!nf_instance) {
+        if(xact->state==AMF_N26_NR_RETRIEVE_STATE || xact->state==AMF_N26_NR_CANCEL_STATE) {
+            amf_n26_nr_sbi_result(xact,NULL);return;
+        }
+        if(xact->state==AMF_N26_TARGET_SDM_STATE) {
+            amf_n26_target_ingress_sbi_result(xact,NULL);
+            return;
+        }
         ogs_sbi_xact_remove(xact);
 
         switch(sbi_object->type) {
@@ -263,6 +280,13 @@ void amf_nnrf_handle_failed_amf_discovery(
     amf_sess_t *sess = NULL;
 
     ogs_assert(sbi_xact);
+    if(sbi_xact->state==AMF_N26_NR_RETRIEVE_STATE || sbi_xact->state==AMF_N26_NR_CANCEL_STATE) {
+        amf_n26_nr_sbi_result(sbi_xact,NULL);return;
+    }
+    if(sbi_xact->state==AMF_N26_TARGET_SDM_STATE) {
+        amf_n26_target_ingress_sbi_result(sbi_xact,NULL);
+        return;
+    }
     sbi_object = sbi_xact->sbi_object;
     ogs_assert(sbi_object);
     service_name = sbi_xact->service_name;

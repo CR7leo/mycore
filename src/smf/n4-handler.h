@@ -26,6 +26,8 @@
 extern "C" {
 #endif
 
+bool smf_n4_downlink_activation_pending(smf_sess_t *sess);
+
 uint8_t smf_5gc_n4_handle_session_establishment_response(
         smf_sess_t *sess, ogs_pfcp_xact_t *xact,
         ogs_pfcp_session_establishment_response_t *rsp);

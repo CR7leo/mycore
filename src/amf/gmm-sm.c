@@ -29,6 +29,7 @@
 #include "npcf-handler.h"
 #include "namf-handler.h"
 #include "sbi-path.h"
+#include "n26.h"
 #include "amf-sm.h"
 #include "namf-build.h"
 
@@ -1708,6 +1709,9 @@ static void common_register_state(ogs_fsm_t *s, amf_event_t *e,
                 AMF_RESTORE_CONTEXT_ON_FAILURE(amf_ue, s);
                 break;
             }
+
+            if (amf_n26_registration(amf_ue, &nas_message->gmm.registration_request))
+                break;
 
             if (gmm_registration_request_from_old_amf(amf_ue,
                         &nas_message->gmm.registration_request) == true) {

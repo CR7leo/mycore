@@ -18,6 +18,7 @@
  */
 
 #include "gsm-build.h"
+#include "n26.h"
 
 #undef OGS_LOG_DOMAIN
 #define OGS_LOG_DOMAIN __gsm_log_domain
@@ -77,6 +78,7 @@ ogs_pkbuf_t *gsm_build_pdu_session_establishment_accept(smf_sess_t *sess)
             &message.gsm.pdu_session_establishment_accept;
 
     ogs_nas_pdu_session_type_t *selected_pdu_session_type = NULL;
+    uint8_t n26_mapped[64];
     ogs_nas_qos_rules_t *authorized_qos_rules = NULL;
     ogs_nas_session_ambr_t *session_ambr = NULL;
     ogs_nas_5gsm_cause_t *gsm_cause = NULL;
@@ -180,6 +182,11 @@ ogs_pkbuf_t *gsm_build_pdu_session_establishment_accept(smf_sess_t *sess)
             &session_ambr->uplink, sess->session.ambr.uplink);
 
     /* PDU Address */
+    smf_n26_mapped_eps(sess, &pdu_session_establishment_accept->mapped_eps_bearer_contexts, n26_mapped);
+    if (pdu_session_establishment_accept->mapped_eps_bearer_contexts.length)
+        pdu_session_establishment_accept->presencemask |=
+            OGS_NAS_5GS_PDU_SESSION_ESTABLISHMENT_ACCEPT_MAPPED_EPS_BEARER_CONTEXTS_PRESENT;
+
     pdu_session_establishment_accept->presencemask |=
         OGS_NAS_5GS_PDU_SESSION_ESTABLISHMENT_ACCEPT_PDU_ADDRESS_PRESENT;
     pdu_address->pdn_type = sess->session.session_type;
@@ -363,6 +370,7 @@ ogs_pkbuf_t *gsm_build_pdu_session_modification_command(
     ogs_nas_5gs_pdu_session_modification_command_t
         *pdu_session_modification_command =
             &message.gsm.pdu_session_modification_command;
+    uint8_t n26_mapped[SMF_N26_MAPPED_EPS_MAX_LEN];
 
     ogs_nas_qos_rules_t *authorized_qos_rules = NULL;
     ogs_nas_qos_flow_descriptions_t *authorized_qos_flow_descriptions = NULL;
@@ -392,6 +400,30 @@ ogs_pkbuf_t *gsm_build_pdu_session_modification_command(
     message.gsm.h.procedure_transaction_identity = sess->pti;
     message.gsm.h.message_type = OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND;
 
+    if(sess->n26 && !sess->n26_mapping_deleted && !HOME_ROUTED_ROAMING_IN_VSMF(sess) &&
+        !HOME_ROUTED_ROAMING_IN_HSMF(sess) && (qos_rule_code || qos_flow_description_code)) {
+        smf_bearer_t *members[OGS_MAX_NUM_OF_BEARER];unsigned count=0;
+        bool remove=qos_flow_description_code==OGS_NAS_DELETE_NEW_QOS_FLOW_DESCRIPTION;
+        if(!remove && !smf_n26_prepare(sess)) {
+            ogs_error("Complete NR-to-EPS bearer identity mapping unavailable");return NULL;
+        }
+        ogs_list_for_each_entry(&sess->qos_flow_to_modify_list,qos_flow,to_modify_node) {
+            if(remove && !qos_flow->ebi)continue;
+            if(count==OGS_MAX_NUM_OF_BEARER)return NULL;
+            members[count++]=qos_flow;
+        }
+        if(count) {
+            if(!smf_n26_encode_mapped_eps(sess,members,count,remove,
+                &pdu_session_modification_command->mapped_eps_bearer_contexts,n26_mapped,sizeof(n26_mapped)))return NULL;
+            pdu_session_modification_command->presencemask|=OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_MAPPED_EPS_BEARER_CONTEXTS_PRESENT;
+            if(!qos_flow_description_code)qos_flow_description_code=OGS_NAS_MODIFY_NEW_QOS_FLOW_DESCRIPTION;
+        }
+    }
+
+    if(HOME_ROUTED_ROAMING_IN_VSMF(sess) && sess->h_smf_mapped_eps_bearer_contexts.length) {
+        pdu_session_modification_command->mapped_eps_bearer_contexts=sess->h_smf_mapped_eps_bearer_contexts;
+        pdu_session_modification_command->presencemask|=OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_MAPPED_EPS_BEARER_CONTEXTS_PRESENT;
+    }
     /* QoS rule */
     if (HOME_ROUTED_ROAMING_IN_VSMF(sess)) {
         num = 0;
@@ -736,6 +768,18 @@ void gsm_encode_default_qos_flow_description(
     qos_flow_description->param[num_of_param].qos_index = qos_flow->qos.index;
     num_of_param++;
 
+    /* TS 24.501 9.11.4.12: associate the QoS flow with the mapped EBI. */
+    {
+        smf_sess_t *sess = smf_sess_find_by_id(qos_flow->sess_id);
+        if (sess && !sess->n26_mapping_deleted && qos_flow->ebi >= 5 &&
+                qos_flow->ebi <= 15 &&
+                qos_flow_description->code != OGS_NAS_DELETE_NEW_QOS_FLOW_DESCRIPTION) {
+            qos_flow_description->param[num_of_param].identifier =
+                OGS_NAX_QOS_FLOW_PARAMETER_ID_EPS_BEARER_IDENTITY;
+            qos_flow_description->param[num_of_param].len = 1;
+            qos_flow_description->param[num_of_param++].qos_index = qos_flow->ebi << 4;
+        }
+    }
     qos_flow_description->num_of_parameter = num_of_param;
 }
 
@@ -814,6 +858,12 @@ void gsm_encode_qos_flow_description(
     ogs_assert(qos_flow);
     ogs_assert(qos_flow_description_code);
 
+    if(qos_flow_description_code!=OGS_NAS_DELETE_NEW_QOS_FLOW_DESCRIPTION) {
+        smf_sess_t *sess=smf_sess_find_by_id(qos_flow->sess_id);
+        if(sess && sess->n26 && !sess->epc && !sess->n26_mapping_deleted && !qos_flow->ebi)
+            smf_n26_prepare(sess);
+    }
+
     qos_flow_description->identifier = qos_flow->qfi;
     qos_flow_description->code = qos_flow_description_code;
 
@@ -865,6 +915,18 @@ void gsm_encode_qos_flow_description(
                 &qos_flow_description->param[num_of_param].br,
                 qos_flow->qos.mbr.downlink);
             num_of_param++;
+        }
+    }
+    /* TS 24.501 9.11.4.12: associate the QoS flow with the mapped EBI. */
+    {
+        smf_sess_t *sess = smf_sess_find_by_id(qos_flow->sess_id);
+        if (sess && !sess->n26_mapping_deleted && qos_flow->ebi >= 5 &&
+                qos_flow->ebi <= 15 &&
+                qos_flow_description->code != OGS_NAS_DELETE_NEW_QOS_FLOW_DESCRIPTION) {
+            qos_flow_description->param[num_of_param].identifier =
+                OGS_NAX_QOS_FLOW_PARAMETER_ID_EPS_BEARER_IDENTITY;
+            qos_flow_description->param[num_of_param].len = 1;
+            qos_flow_description->param[num_of_param++].qos_index = qos_flow->ebi << 4;
         }
     }
     qos_flow_description->num_of_parameter = num_of_param;

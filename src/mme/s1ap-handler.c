@@ -33,6 +33,8 @@
 
 #include "mme-path.h"
 #include "mme-sm.h"
+#include "n26.h"
+#include "n26-target.h"
 
 static bool maximum_number_of_enbs_is_reached(void)
 {
@@ -2131,6 +2133,11 @@ void s1ap_handle_ue_context_release_complete(
         return;
     }
 
+    {
+        mme_ue_t *owner=mme_ue_find_by_id(enb_ue->mme_ue_id);
+        if(owner && owner->n26_target &&
+            mme_n26_target_ran_released(owner,enb,*MME_UE_S1AP_ID,*ENB_UE_S1AP_ID))return;
+    }
     s1ap_handle_ue_context_release_action(enb_ue);
 }
 
@@ -2149,6 +2156,11 @@ void s1ap_handle_ue_context_release_action(enb_ue_t *enb_ue)
             enb_ue->enb_ue_s1ap_id, enb_ue->mme_ue_s1ap_id);
 
     mme_ue = mme_ue_find_by_id(enb_ue->mme_ue_id);
+    if(enb_ue->ue_ctx_rel_action==S1AP_UE_CTX_REL_N26_SOURCE_COMPLETE) {
+        if(!mme_n26_source_s1_complete(mme_ue,enb_ue))
+            ogs_warn("N26 source S1 completion did not match the retained cleanup owner");
+        return;
+    }
     if (mme_ue) {
         ogs_info("    IMSI[%s]", mme_ue->imsi_bcd);
 
@@ -3546,7 +3558,17 @@ void s1ap_handle_handover_required(mme_enb_t *enb, ogs_s1ap_message_t *message)
         return;
     }
 
-    if (!TargetID->choice.targeteNB_ID) {
+    if (*HandoverType == S1AP_HandoverType_eps_to_5gs) {
+        if (!Source_ToTarget_TransparentContainer ||
+            source_ue->enb_ue_s1ap_id != *ENB_UE_S1AP_ID ||
+            mme_n26_handover_required(source_ue, TargetID, Cause,
+                Source_ToTarget_TransparentContainer) != OGS_OK)
+            s1ap_send_handover_preparation_failure(source_ue,
+                S1AP_Cause_PR_radioNetwork, S1AP_CauseRadioNetwork_ho_failure_in_target_EPC_eNB_or_target_system);
+        return;
+    }
+
+    if (TargetID->present != S1AP_TargetID_PR_targeteNB_ID || !TargetID->choice.targeteNB_ID) {
         ogs_error("No TargetID->choice.targeteNB_ID");
         r = s1ap_send_error_indication(enb, MME_UE_S1AP_ID, ENB_UE_S1AP_ID,
                 S1AP_Cause_PR_protocol, S1AP_CauseProtocol_semantic_error);
@@ -3716,6 +3738,13 @@ void s1ap_handle_handover_request_ack(
         return;
     }
 
+    {
+        mme_ue_t *owner=mme_ue_find_by_id(target_ue->mme_ue_id);
+        if(owner && owner->n26_target) {
+            if(target_ue->enb_id==enb->id)mme_n26_target_ack(owner,enb,message);
+            return;
+        }
+    }
     source_ue = enb_ue_find_by_id(target_ue->source_ue_id);
     if (!source_ue) {
         ogs_error("No Source UE");
@@ -3983,6 +4012,13 @@ void s1ap_handle_handover_failure(mme_enb_t *enb, ogs_s1ap_message_t *message)
         return;
     }
 
+    {
+        mme_ue_t *owner=mme_ue_find_by_id(target_ue->mme_ue_id);
+        if(owner && owner->n26_target) {
+            if(target_ue->enb_id==enb->id)mme_n26_target_ran_failure(owner);
+            return;
+        }
+    }
     source_ue = enb_ue_find_by_id(target_ue->source_ue_id);
     if (!source_ue) {
         ogs_error("No Source UE");
@@ -4369,6 +4405,13 @@ void s1ap_handle_handover_notification(
         return;
     }
 
+    {
+        mme_ue_t *owner=mme_ue_find_by_id(target_ue->mme_ue_id);
+        if(owner && owner->n26_target) {
+            if(target_ue->enb_id==enb->id)mme_n26_target_notify(owner,enb,message);
+            return;
+        }
+    }
     source_ue = enb_ue_find_by_id(target_ue->source_ue_id);
     if (!source_ue) {
         ogs_error("No Source UE");

@@ -919,6 +919,33 @@ static void sbi_message_test10(abts_case *tc, void *param)
     }
 }
 
+static void sm_policy_update_wire_test(abts_case *tc, void *data)
+{
+    ogs_sbi_request_t *request;
+    ogs_sbi_message_t message;
+    const char *body = "{\"ratType\":\"EUTRA\",\"accessType\":\"3GPP_ACCESS\","
+        "\"servingNetwork\":{\"mcc\":\"460\",\"mnc\":\"88\"},"
+        "\"repPolicyCtrlReqTriggers\":[\"RAT_TY_CH\"],"
+        "\"subsSessAmbr\":{\"uplink\":\"1000 Kbps\",\"downlink\":\"2000 Kbps\"}}";
+    request = ogs_sbi_request_new();
+    ABTS_PTR_NOTNULL(tc, request);
+    request->h.method = ogs_strdup("POST");
+    request->h.uri = ogs_strdup("/npcf-smpolicycontrol/v1/sm-policies/42/update");
+    request->http.content = ogs_strdup(body);
+    request->http.content_length = strlen(body);
+    ogs_sbi_header_set(request->http.headers, OGS_SBI_CONTENT_TYPE, OGS_SBI_CONTENT_JSON_TYPE);
+    memset(&message, 0, sizeof(message));
+    ABTS_INT_EQUAL(tc, OGS_OK, ogs_sbi_parse_request(&message, request));
+    ABTS_PTR_NOTNULL(tc, message.SmPolicyUpdateContextData);
+    if (message.SmPolicyUpdateContextData) {
+        ABTS_INT_EQUAL(tc, OpenAPI_rat_type_EUTRA, message.SmPolicyUpdateContextData->rat_type);
+        ABTS_STR_EQUAL(tc, "2000 Kbps", message.SmPolicyUpdateContextData->subs_sess_ambr->downlink);
+        ABTS_STR_EQUAL(tc, "88", message.SmPolicyUpdateContextData->serving_network->mnc);
+    }
+    ogs_sbi_message_free(&message);
+    ogs_sbi_request_free(request);
+}
+
 abts_suite *test_sbi_message(abts_suite *suite)
 {
     suite = ADD_SUITE(suite)
@@ -933,6 +960,7 @@ abts_suite *test_sbi_message(abts_suite *suite)
     abts_run_test(suite, sbi_message_test8, NULL);
     abts_run_test(suite, sbi_message_test9, NULL);
     abts_run_test(suite, sbi_message_test10, NULL);
+    abts_run_test(suite, sm_policy_update_wire_test, NULL);
 
     return suite;
 }

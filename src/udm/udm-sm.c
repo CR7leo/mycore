@@ -19,6 +19,7 @@
 
 #include "sbi-path.h"
 #include "nnrf-handler.h"
+#include "smf-registration.h"
 
 void udm_state_initial(ogs_fsm_t *s, udm_event_t *e)
 {
@@ -195,6 +196,11 @@ void udm_state_operational(ogs_fsm_t *s, udm_event_t *e)
                             ogs_error("Invalid Request [%s]",
                                     message.h.resource.component[0]);
                         }
+                        break;
+
+                    CASE(OGS_SBI_HTTP_METHOD_PUT)
+                        if(udm_is_smf_registration_put(&message))
+                            udm_ue=udm_ue_add(message.h.resource.component[0]);
                         break;
 
                     DEFAULT

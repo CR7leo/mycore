@@ -21,6 +21,7 @@
 #include "ogs-gtp.h"
 
 #include "mme-context.h"
+#include "n26.h"
 #include "mme-sm.h"
 #include "mme-event.h"
 #include "mme-timer.h"
@@ -80,6 +81,9 @@ int mme_initialize(void)
     rv = mme_gtp_open();
     if (rv != OGS_OK) return OGS_ERROR;
 
+    rv = mme_n26_open();
+    if (rv != OGS_OK) return OGS_ERROR;
+
     rv = sgsap_open();
     if (rv != OGS_OK) return OGS_ERROR;
 
@@ -103,6 +107,7 @@ void mme_terminate(void)
     ogs_thread_destroy(thread);
 
     mme_gtp_close();
+    ogs_n26_close();
     sgsap_close();
     s1ap_close();
 

@@ -18,6 +18,9 @@
  */
 
 #include "sbi-path.h"
+#include "n26.h"
+#include "n26-target-ingress.h"
+#include "n26-target-coordinator.h"
 #include "ngap-path.h"
 #include "nas-path.h"
 #include "ngap-handler.h"
@@ -504,6 +507,11 @@ void amf_state_operational(ogs_fsm_t *s, amf_event_t *e)
 
             state = sbi_xact->state;
 
+            if(state==AMF_N26_TARGET_SDM_STATE) {
+                amf_n26_target_ingress_sbi_result(sbi_xact,&sbi_message);
+                break;
+            }
+
             sbi_object_id = sbi_xact->sbi_object_id;
             ogs_assert(sbi_object_id >= OGS_MIN_POOL_ID &&
                     sbi_object_id <= OGS_MAX_POOL_ID);
@@ -522,6 +530,10 @@ void amf_state_operational(ogs_fsm_t *s, amf_event_t *e)
             e->h.sbi.message = &sbi_message;;
             e->h.sbi.state = state;
 
+            if (state == AMF_N26_CLEANUP_STATE && amf_ue->n26_departed) {
+                amf_n26_cleanup(amf_ue, sbi_message.res_status);
+                break;
+            }
             ogs_fsm_dispatch(&amf_ue->sm, e);
             break;
 
@@ -540,6 +552,14 @@ void amf_state_operational(ogs_fsm_t *s, amf_event_t *e)
             }
 
             state = sbi_xact->state;
+
+            if(state==AMF_N26_NR_RETRIEVE_STATE || state==AMF_N26_NR_CANCEL_STATE) {
+                amf_n26_nr_sbi_result(sbi_xact,&sbi_message);break;
+            }
+            if(state==AMF_N26_TARGET_SMF_STATE) {
+                amf_n26_target_coordinator_sbi_result(sbi_xact,&sbi_message);
+                break;
+            }
 
             sbi_object_id = sbi_xact->sbi_object_id;
             ogs_assert(sbi_object_id >= OGS_MIN_POOL_ID &&
@@ -603,10 +623,18 @@ void amf_state_operational(ogs_fsm_t *s, amf_event_t *e)
             if (ran_ue_id >= OGS_MIN_POOL_ID && ran_ue_id <= OGS_MAX_POOL_ID)
                 ran_ue = ran_ue_find_by_id(ran_ue_id);
 
+            if (state == AMF_N26_VSMF_RELEASE_STATE) {
+                amf_n26_vsmf_released(sess, sbi_message.res_status);
+                break;
+            }
             SWITCH(sbi_message.h.resource.component[2])
             CASE(OGS_SBI_RESOURCE_NAME_MODIFY)
                 amf_nsmf_pdusession_handle_update_sm_context(
                         amf_ue, ran_ue, sess, state, &sbi_message);
+                break;
+
+            CASE(OGS_SBI_RESOURCE_NAME_RETRIEVE)
+                amf_n26_retrieved(sess, &sbi_message);
                 break;
 
             CASE(OGS_SBI_RESOURCE_NAME_RELEASE)
@@ -800,6 +828,30 @@ void amf_state_operational(ogs_fsm_t *s, amf_event_t *e)
                 break;
             }
 
+            if(sbi_xact->state==AMF_N26_TARGET_SMF_STATE) {
+                amf_n26_target_coordinator_sbi_result(sbi_xact,NULL);
+                break;
+            }
+            if(sbi_xact->state==AMF_N26_TARGET_SDM_STATE) {
+                amf_n26_target_ingress_sbi_result(sbi_xact,NULL);
+                break;
+            }
+            if (sbi_xact->state == AMF_N26_NR_RETRIEVE_STATE || sbi_xact->state==AMF_N26_NR_CANCEL_STATE) {
+                amf_n26_nr_sbi_result(sbi_xact,NULL);
+                break;
+            }
+            if (sbi_xact->state == AMF_N26_VSMF_RELEASE_STATE) {
+                sess = amf_sess_find_by_id(sbi_xact->sbi_object_id);
+                ogs_sbi_xact_remove(sbi_xact);
+                if (sess) amf_n26_vsmf_released(sess, 504);
+                break;
+            }
+            if (sbi_xact->state == AMF_N26_CLEANUP_STATE) {
+                amf_ue = amf_ue_find_by_id(sbi_xact->sbi_object_id);
+                ogs_sbi_xact_remove(sbi_xact);
+                if (amf_ue && amf_ue->n26_departed) amf_n26_cleanup(amf_ue, 504);
+                break;
+            }
             amf_nnrf_handle_failed_amf_discovery(sbi_xact);
             break;
 

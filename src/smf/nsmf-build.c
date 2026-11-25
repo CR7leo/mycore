@@ -19,6 +19,8 @@
 
 #include "nsmf-build.h"
 #include "gsm-build.h"
+#include "n26.h"
+#include "n26-s8.h"
 
 ogs_sbi_request_t *smf_nsmf_pdusession_build_create_data(
         smf_sess_t *sess, void *data)
@@ -77,7 +79,7 @@ ogs_sbi_request_t *smf_nsmf_pdusession_build_create_data(
     }
     PduSessionCreateData.is_pdu_session_id = true;
     PduSessionCreateData.pdu_session_id = sess->psi;
-    if (!PduSessionCreateData.pdu_session_id) {
+    if (!PduSessionCreateData.pdu_session_id && !sess->n26_import_pdn) {
         ogs_error("No pdu_session_id");
         goto end;
     }
@@ -161,6 +163,7 @@ ogs_sbi_request_t *smf_nsmf_pdusession_build_create_data(
     PduSessionCreateData.an_type = sess->an_type;
     PduSessionCreateData.rat_type = sess->sbi_rat_type;
 
+    if(!sess->n26_visited) {
     ueLocation.nr_location = ogs_sbi_build_nr_location(
             &sess->nr_tai, &sess->nr_cgi);
     if (!ueLocation.nr_location) {
@@ -178,6 +181,7 @@ ogs_sbi_request_t *smf_nsmf_pdusession_build_create_data(
         goto end;
     }
 
+    }
     /*
      * We're experiencing an issue after changing SearchResult.validityTime
      * from 3600 seconds to 30 seconds. (#3210)
@@ -209,6 +213,10 @@ ogs_sbi_request_t *smf_nsmf_pdusession_build_create_data(
         goto end;
     }
 
+    if (sess->n26_import_pdn) {
+        if (!smf_n26_hr_fill_create(sess, &PduSessionCreateData)) goto end;
+        goto build;
+    }
     ogs_assert(sess->n1SmBufFromUe);
     rv = ogs_nas_5gsm_decode(&nas_message, sess->n1SmBufFromUe);
 
@@ -280,6 +288,7 @@ ogs_sbi_request_t *smf_nsmf_pdusession_build_create_data(
         ogs_log_hexdump(OGS_LOG_ERROR, sess->n1SmBufFromUe->data, sess->n1SmBufFromUe->len);
     }
 
+build:
     message.PduSessionCreateData = &PduSessionCreateData;
 
     message.http.accept = (char *)(OGS_SBI_CONTENT_JSON_TYPE ","
@@ -289,6 +298,13 @@ ogs_sbi_request_t *smf_nsmf_pdusession_build_create_data(
     ogs_expect(request);
 
 end:
+    if (PduSessionCreateData.pgw_s8c_fteid)
+        ogs_free(PduSessionCreateData.pgw_s8c_fteid);
+    if (PduSessionCreateData.eps_bearer_id) {
+        OpenAPI_lnode_t *node;
+        OpenAPI_list_for_each(PduSessionCreateData.eps_bearer_id, node) ogs_free(node->data);
+        OpenAPI_list_free(PduSessionCreateData.eps_bearer_id);
+    }
     if (header.resource.component[2])
         ogs_free(header.resource.component[2]);
 
@@ -705,6 +721,9 @@ ogs_sbi_request_t *smf_nsmf_pdusession_build_vsmf_update_data(
                 ogs_assert(qosFlowAddModRequestItem);
 
                 qosFlowAddModRequestItem->qfi = qos_flow->qfi;
+                if(sess->n26 && qos_flow->ebi) {
+                    qosFlowAddModRequestItem->is_ebi=true;qosFlowAddModRequestItem->ebi=qos_flow->ebi;
+                }
 
                 qosFlowAddModRequestItem->qos_rules = encoded_qos_rules;
                 qosFlowAddModRequestItem->qos_flow_description =
@@ -757,6 +776,8 @@ ogs_sbi_request_t *smf_nsmf_pdusession_build_vsmf_update_data(
     message.num_of_part++;
 
     message.VsmfUpdateData = &VsmfUpdateData;
+    if(sess->n26 && HOME_ROUTED_ROAMING_IN_HSMF(sess) && VsmfUpdateData.qos_flows_add_mod_request_list)
+        VsmfUpdateData.eps_bearer_info=smf_n26_s8_eps_info(sess,true);
 
     request = ogs_sbi_build_request(&message);
     ogs_expect(request);
@@ -768,6 +789,7 @@ end:
     CLEAR_QOS_FLOWS_ADD_MOD_REQUEST_LIST(
             VsmfUpdateData.qos_flows_add_mod_request_list);
     CLEAR_QOS_FLOWS_REL_REQUEST_LIST(VsmfUpdateData.qos_flows_rel_request_list);
+    smf_n26_s8_free_info(VsmfUpdateData.eps_bearer_info);
 
     return request;
 }

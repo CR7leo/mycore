@@ -19,6 +19,58 @@
 
 #include "ogs-nas-common.h"
 
+ogs_pkbuf_t *ogs_nas_n26_decode_tau(bool fivegs_security,
+        uint8_t integrity_algorithm, uint8_t cipher_algorithm,
+        uint8_t *knas_int, uint8_t *knas_enc, uint32_t last_ul_count,
+        const ogs_pkbuf_t *complete_tau, uint32_t *verified_count)
+{
+    ogs_pkbuf_t *plain;
+    uint32_t count;
+    uint8_t type, sqn, mac[4], difference = 0;
+    int i;
+
+    if (!complete_tau || !complete_tau->data || complete_tau->len < 9 ||
+        !verified_count || !knas_int || integrity_algorithm < 1 ||
+        integrity_algorithm > 3 || cipher_algorithm > 3 ||
+        last_ul_count > 0xffffff) return NULL;
+    /* EPS security header: octet 1, MAC(4), sequence(1), plain/cipher NAS.
+     * No plain, short Service Request, or new-context header is a TAU proof. */
+    type = complete_tau->data[0] >> 4;
+    if ((complete_tau->data[0] & 15) != 7 || (type != 1 && type != 2))
+        return NULL;
+    if (type == 2 && cipher_algorithm && !knas_enc) return NULL;
+    sqn = complete_tau->data[5];
+    count = (last_ul_count & 0xffff00) | sqn;
+    /* Match the NAS COUNT overflow handling used by the MME/AMF: a lower
+     * sequence starts the next overflow interval. The MAC must validate
+     * that estimate before it can become committed state. */
+    if (sqn < (last_ul_count & 255))
+        count += 256;
+    if (count <= last_ul_count || count > 0xffffff) return NULL;
+    plain = ogs_pkbuf_alloc(NULL, complete_tau->len + 16);
+    if (!plain) return NULL;
+    /* The NAS MAC implementation needs 8 bytes of headroom for AES-CMAC. */
+    ogs_pkbuf_reserve(plain, 16);
+    ogs_pkbuf_put_data(plain, complete_tau->data + 5, complete_tau->len - 5);
+    ogs_nas_mac_calculate(integrity_algorithm, knas_int, count,
+            fivegs_security ? 1 : 0, OGS_NAS_SECURITY_UPLINK_DIRECTION,
+            plain, mac);
+    for (i = 0; i < sizeof(mac); i++)
+        difference |= mac[i] ^ complete_tau->data[i + 1];
+    if (difference) goto fail;
+    ogs_pkbuf_pull(plain, 1);
+    if (type == 2 && cipher_algorithm)
+        ogs_nas_encrypt(cipher_algorithm, knas_enc, count,
+                fivegs_security ? 1 : 0, OGS_NAS_SECURITY_UPLINK_DIRECTION, plain);
+    /* TS 24.301: plain EMM header and TRACKING AREA UPDATE REQUEST (0x48). */
+    if (plain->data[0] != 7 || plain->data[1] != 0x48) goto fail;
+    *verified_count = count;
+    return plain;
+fail:
+    ogs_pkbuf_free(plain);
+    return NULL;
+}
+
 void ogs_nas_mac_calculate(uint8_t algorithm_identity,
         uint8_t *knas_int, uint32_t count, uint8_t bearer, 
         uint8_t direction, ogs_pkbuf_t *pkbuf, uint8_t *mac)

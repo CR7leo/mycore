@@ -361,6 +361,8 @@ typedef struct test_ue_s {
 
     uint8_t selected_enc_algorithm;
     uint8_t selected_int_algorithm;
+    bool n26_eps_algorithms_received;
+    uint8_t n26_eps_integrity,n26_eps_cipher;
 
 #define TEST_SECURITY_CONTEXT_IS_VALID(__tEST) \
     ((__tEST) && \
@@ -405,12 +407,22 @@ typedef struct test_ue_s {
     /* 5GC: Last received message */
     S1AP_ProcedureCode_t ngap_procedure_code;
     uint8_t gmm_message_type;
+    bool configuration_update_ack_requested;
     uint8_t gsm_message_type;
+    uint8_t gsm_cause;
+    uint64_t gmm_service_presence;
+    uint64_t gsm_mod_presence;
+    uint16_t gsm_mod_mapped_len, gsm_mod_qfd_len;
+    uint8_t gsm_mod_mapped[4096], gsm_mod_qfd[256];
+    uint16_t gsm_mod_epco_len;
+    uint8_t gsm_mod_epco[256];
+    uint8_t gsm_mod_always_on;
 
     /* EPC: Last received message */
     S1AP_ProcedureCode_t s1ap_procedure_code;
     uint8_t emm_message_type;
     uint8_t esm_message_type;
+    uint8_t esm_bearer_identity; /* Actual received NAS EBI, for positive network-initiated resource replies. */
 
     test_sess_t *sess;
 
@@ -477,6 +489,8 @@ typedef struct test_bearer_s {
 
     uint8_t         qfi;            /* 5GC */
     uint8_t         ebi;            /* EPC */
+    uint8_t received_qci;
+    ogs_nas_eps_quality_of_service_t received_eps_qos;
 
     uint32_t        sgw_s1u_teid;   /* SGW-S1U TEID */
     ogs_ip_t        sgw_s1u_ip;     /* SGW-S1U IPv4/IPv6 */

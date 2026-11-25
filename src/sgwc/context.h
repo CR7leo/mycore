@@ -76,6 +76,7 @@ typedef struct sgwc_ue_s {
 typedef struct sgwc_sess_s {
     ogs_lnode_t     lnode;                  /* A node of list_t */
     ogs_pool_id_t   id;
+    bool n26_connected_target;
     ogs_pool_id_t   *sgwc_sxa_seid_node;    /* A node of SGWC-SXA-SEID */
 
     ogs_pfcp_sess_t pfcp;           /* PFCP session context */
@@ -105,6 +106,7 @@ typedef struct sgwc_bearer_s {
     ogs_lnode_t     lnode;
     ogs_pool_id_t   id;
     ogs_lnode_t     to_modify_node;
+    bool            pfcp_removing;
 
     uint8_t         ebi;
 

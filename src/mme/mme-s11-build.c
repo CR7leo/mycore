@@ -241,9 +241,11 @@ ogs_pkbuf_t *mme_s11_build_create_session_request(
 
     if (sess->ue_request_type.value == OGS_NAS_EPS_REQUEST_TYPE_HANDOVER)
         indication.handover_indication = 1;
+    if(create_action==OGS_GTP_CREATE_N26_CONNECTED_TARGET)indication._5gs_interworking_indication=1;
 
     if (create_action == OGS_GTP_CREATE_IN_PATH_SWITCH_REQUEST ||
-        create_action == OGS_GTP_CREATE_IN_TRACKING_AREA_UPDATE)
+        create_action == OGS_GTP_CREATE_IN_TRACKING_AREA_UPDATE ||
+        create_action == OGS_GTP_CREATE_IN_N26_TAU)
         indication.operation_indication = 1;
 
     sess->paa.session_type = req->pdn_type.u8;
@@ -251,7 +253,8 @@ ogs_pkbuf_t *mme_s11_build_create_session_request(
     req->pdn_address_allocation.data = &sess->paa;
     if (req->pdn_type.u8 == OGS_PDU_SESSION_TYPE_IPV4) {
         req->pdn_address_allocation.len = OGS_PAA_IPV4_LEN;
-        sess->paa.addr = session->ue_ip.addr;
+        if (create_action != OGS_GTP_CREATE_IN_N26_TAU && create_action!=OGS_GTP_CREATE_N26_CONNECTED_TARGET)
+            sess->paa.addr = session->ue_ip.addr;
     } else if (req->pdn_type.u8 == OGS_PDU_SESSION_TYPE_IPV6) {
         req->pdn_address_allocation.len = OGS_PAA_IPV6_LEN;
         memcpy(sess->paa.addr6, session->ue_ip.addr6, OGS_IPV6_LEN);
@@ -323,7 +326,8 @@ ogs_pkbuf_t *mme_s11_build_create_session_request(
         }
 
         if (create_action == OGS_GTP_CREATE_IN_PATH_SWITCH_REQUEST ||
-            create_action == OGS_GTP_CREATE_IN_TRACKING_AREA_UPDATE) {
+            create_action == OGS_GTP_CREATE_IN_TRACKING_AREA_UPDATE ||
+            create_action == OGS_GTP_CREATE_IN_N26_TAU || create_action==OGS_GTP_CREATE_N26_CONNECTED_TARGET) {
 
             /* Data Plane(DL) : PGW-S5U */
             memset(&pgw_s5u_teid[i], 0, sizeof(ogs_gtp2_f_teid_t));
@@ -346,6 +350,13 @@ ogs_pkbuf_t *mme_s11_build_create_session_request(
             session->qos.arp.pre_emption_capability;
         bearer_qos.pre_emption_vulnerability =
             session->qos.arp.pre_emption_vulnerability;
+        if(create_action==OGS_GTP_CREATE_N26_CONNECTED_TARGET) {
+            bearer_qos.qci=bearer->qos.index;bearer_qos.priority_level=bearer->qos.arp.priority_level;
+            bearer_qos.pre_emption_capability=bearer->qos.arp.pre_emption_capability;
+            bearer_qos.pre_emption_vulnerability=bearer->qos.arp.pre_emption_vulnerability;
+            bearer_qos.ul_mbr=bearer->qos.mbr.uplink;bearer_qos.dl_mbr=bearer->qos.mbr.downlink;
+            bearer_qos.ul_gbr=bearer->qos.gbr.uplink;bearer_qos.dl_gbr=bearer->qos.gbr.downlink;
+        }
         req->bearer_contexts_to_be_created[i].bearer_level_qos.presence = 1;
         ogs_gtp2_build_bearer_qos(
                 &req->bearer_contexts_to_be_created[i].bearer_level_qos,
@@ -542,7 +553,8 @@ ogs_pkbuf_t *mme_s11_build_delete_session_request(
             uli_buf, OGS_GTP2_MAX_ULI_LEN);
 
     memset(&indication, 0, sizeof(ogs_gtp2_indication_t));
-    if (action == OGS_GTP_DELETE_IN_PATH_SWITCH_REQUEST) {
+    if (action == OGS_GTP_DELETE_IN_PATH_SWITCH_REQUEST || action == OGS_GTP_DELETE_N26_SOURCE ||
+        action == OGS_GTP_DELETE_N26_CONNECTED_SOURCE || action==OGS_GTP_DELETE_N26_TARGET_PREPARATION) {
         indication.scope_indication = 1;
     } else {
         indication.operation_indication = 1;

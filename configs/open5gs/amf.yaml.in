@@ -9,6 +9,11 @@ global:
 #    peer: 64
 
 amf:
+# Optional IPv4 idle N26 with one trusted MME and a common SMF/PGW anchor.
+# Enable only together with mme.n26 and smf.n26. See tests/n26/n26-idle.
+#  n26:
+#    server: {address: 127.0.0.22, port: 2123}
+#    peer: {address: 127.0.0.21, port: 2123}
   sbi:
     server:
       - address: 127.0.0.5

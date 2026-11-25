@@ -120,6 +120,19 @@ static void encode_traffic_flow_template(
     tft->num_of_packet_filter = i;
 }
 
+static bool policy_flows_valid(ogs_pcc_rule_t *rule)
+{
+    int i;
+    if (rule->num_of_flow > OGS_MAX_NUM_OF_FLOW_IN_NAS) return false;
+    for (i = 0; i < rule->num_of_flow; i++) {
+        ogs_ipfw_rule_t compiled;
+        if (!rule->flow[i].description ||
+            ogs_ipfw_compile_rule(&compiled, rule->flow[i].description) != OGS_OK)
+            return false;
+    }
+    return true;
+}
+
 void smf_bearer_binding(smf_sess_t *sess)
 {
     int rv;
@@ -140,6 +153,11 @@ void smf_bearer_binding(smf_sess_t *sess)
         if (pcc_rule->type == OGS_PCC_RULE_TYPE_INSTALL) {
             bool bearer_created = false;
             bool qos_presence = false;
+
+            if (sess->policy_n7 && !policy_flows_valid(pcc_rule)) {
+                ogs_error("Invalid N7 EPS filters; preserving installed bearer");
+                continue;
+            }
 
             bearer = smf_bearer_find_by_pcc_rule_name(sess, pcc_rule->name);
             if (!bearer) {
@@ -247,6 +265,12 @@ void smf_bearer_binding(smf_sess_t *sess)
          * EPC: OGS_GTP2_TFT_CODE_ADD_PACKET_FILTERS_TO_EXISTING_TFT
          * 5GC: OGS_NAS_QOS_CODE_MODIFY_EXISTING_QOS_RULE_AND_ADD_PACKET_FILTERS
          */
+            if (sess->policy_n7 && !bearer_created && pcc_rule->num_of_flow > 0) {
+                /* N7 supplies the complete media filter set. Replacing the
+                 * TFT also removes filters for old SDP endpoints. */
+                smf_pf_remove_all(bearer);
+                bearer->policy_tft_replace = true;
+            }
             ogs_list_init(&bearer->pf_to_add_list);
 
             for (j = 0; j < pcc_rule->num_of_flow; j++) {
@@ -456,7 +480,8 @@ int smf_gtp2_send_update_bearer_request(smf_bearer_t *bearer)
     memset(&tft, 0, sizeof tft);
     if (ogs_list_count(&bearer->pf_to_add_list) > 0) {
         encode_traffic_flow_template(&tft, bearer,
-            OGS_GTP2_TFT_CODE_ADD_PACKET_FILTERS_TO_EXISTING_TFT);
+            bearer->policy_tft_replace ? OGS_GTP2_TFT_CODE_CREATE_NEW_TFT :
+                OGS_GTP2_TFT_CODE_ADD_PACKET_FILTERS_TO_EXISTING_TFT);
     }
 
     pkbuf = smf_s5c_build_update_bearer_request(

@@ -141,6 +141,8 @@ static int reconfigure_packet_filter(
                 sizeof(pf->ipfw_rule.ip.dst.mask));
             break;
         case OGS_PACKET_FILTER_IPV6_REMOTE_ADDRESS_PREFIX_LENGTH_TYPE:
+            if (qos_rule->pf[i].content.component[j].ipv6.prefixlen > 128)
+                return OGS_ERROR;
             pf->ipfw_rule.ipv6_dst = 1;
             memcpy(pf->ipfw_rule.ip.dst.addr,
                 qos_rule->pf[i].content.component[j].ipv6_mask.addr,
@@ -158,6 +160,8 @@ static int reconfigure_packet_filter(
                 sizeof(pf->ipfw_rule.ip.src.mask));
             break;
         case OGS_PACKET_FILTER_IPV6_LOCAL_ADDRESS_PREFIX_LENGTH_TYPE:
+            if (qos_rule->pf[i].content.component[j].ipv6.prefixlen > 128)
+                return OGS_ERROR;
             pf->ipfw_rule.ipv6_src = 1;
             memcpy(pf->ipfw_rule.ip.src.addr,
                 qos_rule->pf[i].content.component[j].ipv6_mask.addr,
@@ -174,19 +178,25 @@ static int reconfigure_packet_filter(
                     qos_rule->pf[i].content.component[j].port.low;
             break;
         case OGS_PACKET_FILTER_LOCAL_PORT_RANGE_TYPE:
+            if (qos_rule->pf[i].content.component[j].port.low >
+                    qos_rule->pf[i].content.component[j].port.high)
+                return OGS_ERROR;
             pf->ipfw_rule.port.src.low =
                 qos_rule->pf[i].content.component[j].port.low;
             pf->ipfw_rule.port.src.high =
                 qos_rule->pf[i].content.component[j].port.high;
             break;
         case OGS_PACKET_FILTER_REMOTE_PORT_RANGE_TYPE:
+            if (qos_rule->pf[i].content.component[j].port.low >
+                    qos_rule->pf[i].content.component[j].port.high)
+                return OGS_ERROR;
             pf->ipfw_rule.port.dst.low =
                 qos_rule->pf[i].content.component[j].port.low;
             pf->ipfw_rule.port.dst.high =
                 qos_rule->pf[i].content.component[j].port.high;
             break;
         default:
-            ogs_error("Unknown Packet Filter Type(%d)",
+            ogs_warn("Unknown Packet Filter Type(%d)",
                     qos_rule->pf[i].content.component[j].type);
             return OGS_ERROR;
         }
@@ -454,6 +464,107 @@ int gsm_handle_pdu_session_modification_qos_flow_descriptions(
     return OGS_OK;
 }
 
+/* Validate every supported operation before the helpers mutate live PF/QoS
+ * lists. Rejecting an invalid later filter must not remove earlier filters. */
+ogs_nas_5gsm_cause_t gsm_validate_qos_modification(smf_sess_t *sess,
+        ogs_nas_5gs_pdu_session_modification_request_t *request)
+{
+    const uint64_t rules_bit = OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_REQUESTED_QOS_RULES_PRESENT;
+    const uint64_t flows_bit = OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_REQUESTED_QOS_FLOW_DESCRIPTIONS_PRESENT;
+    const uint64_t allowed = rules_bit | flows_bit |
+        OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_5GSM_CAUSE_PRESENT;
+    smf_bearer_t *rule_flow = NULL, *desc_flow = NULL;
+    bool remove = false;
+    if (request->presencemask & ~allowed)
+        return OGS_5GSM_CAUSE_SERVICE_OPTION_NOT_SUPPORTED;
+    if (request->presencemask & rules_bit) {
+        ogs_nas_qos_rule_t rules[OGS_NAS_MAX_NUM_OF_QOS_RULE];
+        ogs_nas_qos_rule_t *rule = &rules[0];
+        unsigned int seen = 0;
+        int i, count, resulting;
+        count = ogs_nas_parse_qos_rules(rules, &request->requested_qos_rules);
+        if (count <= 0) return OGS_5GSM_CAUSE_INVALID_MANDATORY_INFORMATION;
+        if (count != 1) return OGS_5GSM_CAUSE_SERVICE_OPTION_NOT_SUPPORTED;
+        rule_flow = smf_qos_flow_find_by_qfi(sess, rule->identifier);
+        if (!rule_flow) return OGS_5GSM_CAUSE_SEMANTIC_ERROR_IN_THE_QOS_OPERATION;
+        resulting = ogs_list_count(&rule_flow->pf_list);
+        switch (rule->code) {
+        case OGS_NAS_QOS_CODE_DELETE_EXISTING_QOS_RULE:
+            if (rule_flow == smf_default_bearer_in_sess(sess))
+                return OGS_5GSM_CAUSE_SEMANTIC_ERROR_IN_THE_QOS_OPERATION;
+            remove = true;
+            break;
+        case OGS_NAS_QOS_CODE_CREATE_NEW_QOS_RULE:
+        case OGS_NAS_QOS_CODE_MODIFY_EXISTING_QOS_RULE_AND_REPLACE_ALL_PACKET_FILTERS:
+            resulting = 0;
+            OGS_GNUC_FALLTHROUGH;
+        case OGS_NAS_QOS_CODE_MODIFY_EXISTING_QOS_RULE_AND_ADD_PACKET_FILTERS:
+            if (!rule->num_of_packet_filter ||
+                    rule->num_of_packet_filter > OGS_MAX_NUM_OF_FLOW_IN_NAS)
+                return OGS_5GSM_CAUSE_INVALID_MANDATORY_INFORMATION;
+            for (i = 0; i < rule->num_of_packet_filter; i++) {
+                smf_pf_t temporary;
+                unsigned int bit = 1u << rule->pf[i].identifier;
+                if ((seen & bit) || !rule->pf[i].direction ||
+                        reconfigure_packet_filter(&temporary, rule, i) <= 0)
+                    return OGS_5GSM_CAUSE_INVALID_MANDATORY_INFORMATION;
+                seen |= bit;
+            }
+            resulting += rule->num_of_packet_filter;
+            if (resulting > OGS_MAX_NUM_OF_FLOW_IN_BEARER ||
+                    (sess->nas.max_packet_filters && resulting > sess->nas.max_packet_filters))
+                return OGS_5GSM_CAUSE_INSUFFICIENT_RESOURCES;
+            break;
+        case OGS_NAS_QOS_CODE_MODIFY_EXISTING_QOS_RULE_AND_DELETE_PACKET_FILTERS:
+            if (!rule->num_of_packet_filter)
+                return OGS_5GSM_CAUSE_INVALID_MANDATORY_INFORMATION;
+            for (i = 0; i < rule->num_of_packet_filter; i++) {
+                unsigned int bit = 1u << rule->pf[i].identifier;
+                if (seen & bit) return OGS_5GSM_CAUSE_INVALID_MANDATORY_INFORMATION;
+                seen |= bit;
+                if (!smf_pf_find_by_identifier(rule_flow, rule->pf[i].identifier))
+                    return OGS_5GSM_CAUSE_SEMANTIC_ERROR_IN_THE_QOS_OPERATION;
+                resulting--;
+            }
+            if (!resulting && rule_flow == smf_default_bearer_in_sess(sess))
+                return OGS_5GSM_CAUSE_SEMANTIC_ERROR_IN_THE_QOS_OPERATION;
+            remove = resulting == 0;
+            break;
+        default:
+            return OGS_5GSM_CAUSE_SERVICE_OPTION_NOT_SUPPORTED;
+        }
+    }
+    if (request->presencemask & flows_bit) {
+        ogs_nas_qos_flow_description_t flows[OGS_NAS_MAX_NUM_OF_QOS_FLOW_DESCRIPTION];
+        int i, count;
+        count = ogs_nas_parse_qos_flow_descriptions(flows,
+                &request->requested_qos_flow_descriptions);
+        if (count <= 0) return OGS_5GSM_CAUSE_INVALID_MANDATORY_INFORMATION;
+        if (count != 1 || flows[0].code != OGS_NAS_MODIFY_NEW_QOS_FLOW_DESCRIPTION)
+            return OGS_5GSM_CAUSE_SERVICE_OPTION_NOT_SUPPORTED;
+        desc_flow = smf_qos_flow_find_by_qfi(sess, flows[0].identifier);
+        if (!desc_flow || remove || (rule_flow && rule_flow != desc_flow))
+            return OGS_5GSM_CAUSE_SEMANTIC_ERROR_IN_THE_QOS_OPERATION;
+        for (i = 0; i < flows[0].num_of_parameter; i++) {
+            switch (flows[0].param[i].identifier) {
+            case OGS_NAX_QOS_FLOW_PARAMETER_ID_5QI:
+                if (flows[0].param[i].qos_index != desc_flow->qos.index)
+                    return OGS_5GSM_CAUSE_SERVICE_OPTION_NOT_SUPPORTED;
+                break;
+            case OGS_NAX_QOS_FLOW_PARAMETER_ID_GFBR_UPLINK:
+            case OGS_NAX_QOS_FLOW_PARAMETER_ID_GFBR_DOWNLINK:
+            case OGS_NAX_QOS_FLOW_PARAMETER_ID_MFBR_UPLINK:
+            case OGS_NAX_QOS_FLOW_PARAMETER_ID_MFBR_DOWNLINK:
+                /* UE requests cannot grant themselves unapproved GBR/MFBR. */
+                return OGS_5GSM_CAUSE_SERVICE_OPTION_NOT_SUPPORTED;
+            default:
+                return OGS_5GSM_CAUSE_INVALID_MANDATORY_INFORMATION;
+            }
+        }
+    }
+    return 0;
+}
+
 int gsm_handle_pdu_session_modification_request(
         smf_sess_t *sess, ogs_sbi_stream_t *stream,
         ogs_nas_5gs_pdu_session_modification_request_t *
@@ -461,6 +572,8 @@ int gsm_handle_pdu_session_modification_request(
 {
     int rv;
     uint64_t pfcp_flags = 0;
+    ogs_nas_5gsm_cause_t reject_cause =
+        OGS_5GSM_CAUSE_INVALID_MANDATORY_INFORMATION;
 
     ogs_nas_qos_rules_t *requested_qos_rules =
         &pdu_session_modification_request->requested_qos_rules;
@@ -476,6 +589,15 @@ int gsm_handle_pdu_session_modification_request(
     ogs_assert(stream);
     ogs_assert(pdu_session_modification_request);
 
+    if (!(pdu_session_modification_request->presencemask &
+            (OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_REQUESTED_QOS_RULES_PRESENT |
+             OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_REQUESTED_QOS_FLOW_DESCRIPTIONS_PRESENT)))
+        return gsm_handle_control_modification(sess, stream,
+                pdu_session_modification_request, false);
+
+    reject_cause = gsm_validate_qos_modification(sess, pdu_session_modification_request);
+    if (reject_cause) goto cleanup;
+    reject_cause = OGS_5GSM_CAUSE_INVALID_MANDATORY_INFORMATION;
     ogs_list_init(&sess->qos_flow_to_modify_list);
 
     if (pdu_session_modification_request->presencemask &
@@ -505,9 +627,18 @@ int gsm_handle_pdu_session_modification_request(
     }
 
     if (ogs_list_count(&sess->qos_flow_to_modify_list) != 1) {
-        ogs_error("[%s:%d] Invalid modification request [modify:%d]",
+        if (!(pdu_session_modification_request->presencemask &
+                (OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_REQUESTED_QOS_RULES_PRESENT |
+                 OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_REQUESTED_QOS_FLOW_DESCRIPTIONS_PRESENT)))
+            reject_cause = OGS_5GSM_CAUSE_SERVICE_OPTION_NOT_SUPPORTED;
+        ogs_warn("[%s:%d] Unsupported modification request [modify:%d] "
+                "[presence:0x%llx] [5GSM-cause:%u]",
                 smf_ue->supi, sess->psi,
-                ogs_list_count(&sess->qos_flow_to_modify_list));
+                ogs_list_count(&sess->qos_flow_to_modify_list),
+                (unsigned long long)pdu_session_modification_request->presencemask,
+                (pdu_session_modification_request->presencemask &
+                    OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_5GSM_CAUSE_PRESENT) ?
+                    pdu_session_modification_request->gsm_cause : 0);
         goto cleanup;
     }
 
@@ -537,13 +668,15 @@ int gsm_handle_pdu_session_modification_request(
     return OGS_OK;
 
 cleanup:
-    n1smbuf = gsm_build_pdu_session_modification_reject(sess,
-        OGS_5GSM_CAUSE_INVALID_MANDATORY_INFORMATION);
+    n1smbuf = gsm_build_pdu_session_modification_reject(sess, reject_cause);
     ogs_assert(n1smbuf);
 
     smf_sbi_send_sm_context_update_error_n1_n2_message(
             stream, OGS_SBI_HTTP_STATUS_BAD_REQUEST,
             n1smbuf, OpenAPI_n2_sm_info_type_NULL, NULL);
 
-    return OGS_ERROR;
+    /* TS 24.501 6.4.2.4: rejecting a modification does not release the
+     * already active PDU session. The response has been sent; do not enter
+     * the exception state, which would clear the SM context and its anchor. */
+    return OGS_DONE;
 }

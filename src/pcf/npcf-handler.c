@@ -379,6 +379,8 @@ bool pcf_npcf_smpolicycontrol_handle_create(pcf_sess_t *sess,
     }
 
     sess->pdu_session_type = SmPolicyContextData->pdu_session_type;
+    sess->rat_type = SmPolicyContextData->rat_type;
+    sess->access_type = SmPolicyContextData->access_type;
 
     /* Serving PLMN & Home PLMN */
     if (servingNetwork) {
@@ -598,6 +600,71 @@ cleanup:
     return false;
 }
 
+bool pcf_npcf_smpolicycontrol_handle_update(pcf_sess_t *sess,
+        ogs_sbi_stream_t *stream, ogs_sbi_message_t *message)
+{
+    OpenAPI_sm_policy_update_context_data_t *update = message->SmPolicyUpdateContextData;
+    OpenAPI_ambr_t *ambr = NULL;
+    OpenAPI_subscribed_default_qos_t *qos = NULL;
+    const char *error = NULL;
+
+    ogs_assert(sess);
+    ogs_assert(stream);
+    /* Validate the whole request before modifying an active association. */
+    if (!update)
+        error = "Missing SmPolicyUpdateContextData";
+    else if (update->ipv4_address || update->rel_ipv4_address ||
+             update->ipv6_address_prefix || update->rel_ipv6_address_prefix)
+        error = "Address rebinding requires a separate association recovery procedure";
+    else if (update->rat_type && update->rat_type != OpenAPI_rat_type_NR &&
+             update->rat_type != OpenAPI_rat_type_EUTRA)
+        error = "Unsupported policy access RAT";
+    else if (update->access_type && update->access_type != OpenAPI_access_type_3GPP_ACCESS)
+        error = "Unsupported policy access type";
+    else if (update->serving_network &&
+             (!update->serving_network->mcc || !update->serving_network->mnc))
+        error = "Incomplete servingNetwork";
+    else if (update->subs_sess_ambr &&
+             (!update->subs_sess_ambr->uplink || !update->subs_sess_ambr->downlink ||
+              !ogs_sbi_bitrate_from_string(update->subs_sess_ambr->uplink) ||
+              !ogs_sbi_bitrate_from_string(update->subs_sess_ambr->downlink)))
+        error = "Invalid subscribed session AMBR";
+    else if (update->subs_def_qos &&
+             (!update->subs_def_qos->_5qi || !update->subs_def_qos->arp ||
+              !update->subs_def_qos->arp->priority_level))
+        error = "Invalid subscribed default QoS";
+    else if (update->ue_init_res_req)
+        error = "UE resource requests are not supported by this policy update";
+
+    if (error) {
+        ogs_sbi_server_send_error(stream, OGS_SBI_HTTP_STATUS_BAD_REQUEST,
+                message, error, NULL, "ERROR_INITIAL_PARAMETERS");
+        return false;
+    }
+
+    if (update->subs_sess_ambr)
+        ambr = OpenAPI_ambr_copy(NULL, update->subs_sess_ambr);
+    if (update->subs_def_qos)
+        qos = OpenAPI_subscribed_default_qos_copy(NULL, update->subs_def_qos);
+    if (update->rat_type) sess->rat_type = update->rat_type;
+    if (update->access_type) sess->access_type = update->access_type;
+    if (update->serving_network) {
+        ogs_sbi_parse_plmn_id_nid(&sess->serving.plmn_id, update->serving_network);
+        sess->serving.presence = true;
+    }
+    if (ambr) {
+        OpenAPI_ambr_free(sess->subscribed_sess_ambr);
+        sess->subscribed_sess_ambr = ambr;
+    }
+    if (qos) {
+        OpenAPI_subscribed_default_qos_free(sess->subscribed_default_qos);
+        sess->subscribed_default_qos = qos;
+    }
+    /* This response updates the same policy resource; app_list and its N5
+     * sessions are retained. No BSF registration or new Location is created. */
+    return pcf_sbi_send_smpolicycontrol_update_response(sess, stream);
+}
+
 bool pcf_npcf_smpolicycontrol_handle_delete(pcf_sess_t *sess,
         ogs_sbi_stream_t *stream, ogs_sbi_message_t *message)
 {
@@ -661,6 +728,7 @@ bool pcf_npcf_policyauthorization_handle_create(pcf_sess_t *sess,
     bool rc;
     int i, j, rv, status = 0;
     char *strerror = NULL;
+    char *original_create_fingerprint = NULL;
     pcf_ue_sm_t *pcf_ue_sm = NULL;
     pcf_app_t *app_session = NULL;
 
@@ -736,6 +804,17 @@ bool pcf_npcf_policyauthorization_handle_create(pcf_sess_t *sess,
         goto cleanup;
     }
 
+    /* An authenticated AF can bind its IP lookup to the subscriber. This
+     * prevents an old registration or a delayed Create from authorizing an
+     * address that has since been reassigned to another subscriber. */
+    if ((AscReqData->supi && strcmp(AscReqData->supi, pcf_ue_sm->supi)) ||
+        (AscReqData->gpsi && (!pcf_ue_sm->gpsi ||
+            strcmp(AscReqData->gpsi, pcf_ue_sm->gpsi)))) {
+        status = OGS_SBI_HTTP_STATUS_FORBIDDEN;
+        strerror = ogs_strdup("AF subscriber identity does not own the UE address");
+        goto cleanup;
+    }
+
     if (!AscReqData->supp_feat) {
         strerror = ogs_msprintf("[%s:%d] No AscReqData->suppFeat",
                 pcf_ue_sm->supi, sess->psi);
@@ -748,6 +827,49 @@ bool pcf_npcf_policyauthorization_handle_create(pcf_sess_t *sess,
                 pcf_ue_sm->supi, sess->psi);
         status = OGS_SBI_HTTP_STATUS_BAD_REQUEST;
         goto cleanup;
+    }
+
+    /* An AF charging identifier correlates the AF session. It is optional,
+     * so legacy AFs retain their original behaviour. New AFs retry a lost
+     * creation response with the same identifier, notification URI and body. */
+    if (AscReqData->af_charg_id) {
+        pcf_app_t *existing;
+        cJSON *json;
+        char *fingerprint;
+        if (!AscReqData->af_charg_id[0] || strlen(AscReqData->af_charg_id) > 128) {
+            status = OGS_SBI_HTTP_STATUS_BAD_REQUEST;
+            strerror = ogs_strdup("Invalid AF charging identifier");
+            goto cleanup;
+        }
+        json = OpenAPI_app_session_context_convertToJSON(AppSessionContext);
+        fingerprint = json ? cJSON_PrintUnformatted(json) : NULL;
+        if (json) cJSON_Delete(json);
+        if (!fingerprint) {
+            status = OGS_SBI_HTTP_STATUS_BAD_REQUEST;
+            strerror = ogs_strdup("Invalid AF creation body");
+            goto cleanup;
+        }
+        ogs_list_for_each(&sess->app_list, existing) {
+            OpenAPI_app_session_context_req_data_t *original = existing->create_request ?
+                existing->create_request->asc_req_data : NULL;
+            if (!original || !original->af_charg_id ||
+                strcmp(original->af_charg_id, AscReqData->af_charg_id)) continue;
+            if (!existing->resource_uri || !existing->create_fingerprint ||
+                strcmp(existing->notif_uri, AscReqData->notif_uri) ||
+                strcmp(existing->create_fingerprint, fingerprint)) {
+                cJSON_free(fingerprint);
+                ogs_sbi_server_send_error(stream, OGS_SBI_HTTP_STATUS_CONFLICT,
+                        recvmsg, "AF session creation differs from its original request", NULL, NULL);
+                return false;
+            }
+            memset(&sendmsg, 0, sizeof(sendmsg));
+            sendmsg.AppSessionContext = existing->create_request;
+            sendmsg.http.location = existing->resource_uri;
+            response = ogs_sbi_build_response(&sendmsg, OGS_SBI_HTTP_STATUS_CREATED);
+            cJSON_free(fingerprint);
+            return response && ogs_sbi_server_send_response(stream, response);
+        }
+        original_create_fingerprint = fingerprint;
     }
 
     if (!AscReqData->med_components) {
@@ -1091,6 +1213,15 @@ bool pcf_npcf_policyauthorization_handle_create(pcf_sess_t *sess,
     sendmsg.http.location = ogs_sbi_server_uri(server, &header);
     ogs_assert(sendmsg.http.location);
 
+    app_session->resource_uri = ogs_strdup(sendmsg.http.location);
+    if (AscReqData->af_charg_id) {
+        app_session->create_request = OpenAPI_app_session_context_copy(NULL, AppSessionContext);
+        /* suppFeat has already been negotiated in the response model. Keep
+         * the original request fingerprint separately for retransmissions. */
+        app_session->create_fingerprint = original_create_fingerprint;
+        original_create_fingerprint = NULL;
+        ogs_assert(app_session->create_request && app_session->create_fingerprint);
+    }
     sendmsg.AppSessionContext = recvmsg->AppSessionContext;
 
     response = ogs_sbi_build_response(&sendmsg, OGS_SBI_HTTP_STATUS_CREATED);
@@ -1174,6 +1305,7 @@ cleanup:
 
     if (app_session)
         pcf_app_remove(app_session);
+    if (original_create_fingerprint) cJSON_free(original_create_fingerprint);
 
     return false;
 }
@@ -1184,6 +1316,7 @@ bool pcf_npcf_policyauthorization_handle_update(
 {
     int i, j, rv, status = 0;
     char *strerror = NULL;
+    bool snapshot_owned = false;
     pcf_ue_sm_t *pcf_ue_sm = NULL;
 
     OpenAPI_app_session_context_update_data_patch_t
@@ -1231,6 +1364,12 @@ bool pcf_npcf_policyauthorization_handle_update(
     memset(&ims_data, 0, sizeof(ims_data));
     memset(&session_data, 0, sizeof(ogs_session_data_t));
 
+    if (!pcf_app_snapshot_take(app_session)) {
+        ogs_sbi_server_send_error(stream,OGS_SBI_HTTP_STATUS_CONFLICT,recvmsg,
+                "Another AF policy update is in progress",NULL,NULL);
+        return false;
+    }
+    snapshot_owned = true;
     AppSessionContextUpdateDataPatch =
         recvmsg->AppSessionContextUpdateDataPatch;
     if (!AppSessionContextUpdateDataPatch) {
@@ -1569,9 +1708,12 @@ bool pcf_npcf_policyauthorization_handle_update(
     ogs_ims_data_free(&ims_data);
     OGS_SESSION_DATA_FREE(&session_data);
 
+    pcf_app_snapshot_drop(app_session);
+    snapshot_owned = false;
     return true;
 
 cleanup:
+    if (snapshot_owned) pcf_app_snapshot_restore(app_session);
     ogs_assert(status);
     ogs_assert(strerror);
     ogs_error("%s", strerror);
@@ -1624,9 +1766,15 @@ bool pcf_npcf_policyauthorization_handle_delete(
 
     OpenAPI_lnode_t *node = NULL;
 
-    ogs_assert(true == ogs_sbi_send_http_status_no_content(stream));
-
     ogs_assert(app_session);
+
+    if (app_session->delete_pending || app_session->policy_snapshot) {
+        ogs_sbi_server_send_error(stream,
+                OGS_SBI_HTTP_STATUS_SERVICE_UNAVAILABLE, recvmsg,
+                "AF policy operation is in progress; retry this resource",
+                NULL, NULL);
+        return false;
+    }
 
     memset(&SmPolicyDecision, 0, sizeof(SmPolicyDecision));
 
@@ -1659,9 +1807,14 @@ bool pcf_npcf_policyauthorization_handle_delete(
         SmPolicyDecision.qos_decs = QosDecisionList;
 
     if (PccRuleList->count || QosDecisionList->count) {
-        ogs_assert(true == pcf_sbi_send_smpolicycontrol_delete_notify(
-                            sess, app_session, &SmPolicyDecision));
+        if (!pcf_sbi_send_smpolicycontrol_delete_notify(
+                            sess, app_session, &SmPolicyDecision, stream))
+            ogs_sbi_server_send_error(stream,
+                    OGS_SBI_HTTP_STATUS_SERVICE_UNAVAILABLE, recvmsg,
+                    "Cannot send policy removal; retry this resource",
+                    NULL, NULL);
     } else {
+        ogs_sbi_send_http_status_no_content(stream);
         pcf_app_remove(app_session);
     }
 

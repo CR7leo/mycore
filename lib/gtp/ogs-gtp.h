@@ -33,6 +33,7 @@
 #include "gtp/v2/message.h"
 #include "gtp/v1/types.h"
 #include "gtp/v2/types.h"
+#include "gtp/v2/n26.h"
 #include "gtp/v1/conv.h"
 #include "gtp/v2/conv.h"
 #include "gtp/context.h"
@@ -42,6 +43,7 @@
 #include "gtp/v2/path.h"
 #include "gtp/path.h"
 #include "gtp/xact.h"
+#include "gtp/v2/n26-path.h"
 #include "gtp/util.h"
 
 #ifdef __cplusplus

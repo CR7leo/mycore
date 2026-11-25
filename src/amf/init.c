@@ -18,6 +18,7 @@
  */
 
 #include "sbi-path.h"
+#include "n26.h"
 #include "ngap-path.h"
 #include "metrics.h"
 
@@ -42,6 +43,9 @@ int amf_initialize(void)
 
     ogs_sbi_context_init(OpenAPI_nf_type_AMF);
     amf_context_init();
+    ogs_gtp_context_init(1);
+    rv = ogs_gtp_xact_init();
+    if (rv != OGS_OK) return rv;
 
     rv = ogs_log_config_domain(
             ogs_app()->logger.domain, ogs_app()->logger.level);
@@ -69,6 +73,9 @@ int amf_initialize(void)
     if (rv != OGS_OK) return rv;
 
     rv = ngap_open();
+    if (rv != OGS_OK) return rv;
+
+    rv = amf_n26_open();
     if (rv != OGS_OK) return rv;
 
     thread = ogs_thread_create(amf_main, NULL);
@@ -113,11 +120,14 @@ void amf_terminate(void)
     ogs_timer_delete(t_termination_holding);
 
     ngap_close();
+    ogs_n26_close();
     amf_sbi_close();
 
     ogs_metrics_context_close(ogs_metrics_self());
 
     amf_context_final();
+    ogs_gtp_xact_final();
+    ogs_gtp_context_final();
     ogs_sbi_context_final();
 
     amf_metrics_final();

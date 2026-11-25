@@ -213,6 +213,8 @@ bool pcf_nudr_dr_handle_query_sm_data(
             goto cleanup;
         }
 
+        if (PCF_BINDING_ASSOCIATED(sess))
+            return pcf_sbi_send_smpolicycontrol_create_response(sess, stream);
         r = pcf_sess_sbi_discover_and_send(
                     OpenAPI_service_name_nbsf_management, NULL,
                     pcf_nbsf_management_build_register,

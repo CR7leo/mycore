@@ -500,6 +500,10 @@ void sgwc_s5c_handle_modify_bearer_response(
 
         rv = ogs_gtp_xact_commit(s11_xact);
         ogs_expect(rv == OGS_OK);
+        if(rv==OGS_OK && sess->n26_connected_target) {
+            sess->n26_connected_target=false;
+            ogs_info("N26 target SGW and home anchor commit confirmed");
+        }
     }
 }
 

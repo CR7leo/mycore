@@ -18,6 +18,9 @@
  */
 
 #include "context.h"
+#include "n26.h"
+#include "n26-native.h"
+#include "n26-visited.h"
 #include "gtp-path.h"
 #include "fd-path.h"
 #include "pfcp-path.h"
@@ -30,6 +33,7 @@
 #include "namf-handler.h"
 #include "nsmf-handler.h"
 #include "npcf-handler.h"
+#include "policy.h"
 #include "nsmf-handler.h"
 #include "binding.h"
 
@@ -51,6 +55,8 @@ void smf_state_final(ogs_fsm_t *s, smf_event_t *e)
 
 void smf_state_operational(ogs_fsm_t *s, smf_event_t *e)
 {
+    smf_n26_visited_token_t visited_token={0};
+    smf_qos_activation_snapshot_t qos_activation_snapshot;
     int rv;
     const char *api_version = NULL;
     int service_name_id = OpenAPI_service_name_NULL;
@@ -84,6 +90,7 @@ void smf_state_operational(ogs_fsm_t *s, smf_event_t *e)
     ogs_sbi_response_t *sbi_response = NULL;
     ogs_sbi_message_t sbi_message;
     ogs_sbi_xact_t *sbi_xact = NULL;
+    smf_n26_native_uecm_token_t native_uecm_token={0};
     ogs_pool_id_t sbi_xact_id = OGS_INVALID_POOL_ID;
     ogs_sbi_object_t *sbi_object = NULL;
     ogs_pool_id_t sbi_object_id = OGS_INVALID_POOL_ID;
@@ -100,6 +107,11 @@ void smf_state_operational(ogs_fsm_t *s, smf_event_t *e)
         break;
 
     case OGS_FSM_EXIT_SIG:
+        break;
+
+    case SMF_EVT_N26_OPERATION_TIMER:
+        sess = smf_sess_find_by_id(e->sess_id);
+        smf_n26_operation_deadline(sess, e->n26_operation_generation);
         break;
 
     case SMF_EVT_S5C_MESSAGE:
@@ -139,6 +151,30 @@ void smf_state_operational(ogs_fsm_t *s, smf_event_t *e)
              * locally stored in xact when sending the original request: */
             sess = smf_sess_find_by_teid(gtp_xact->local_teid);
 
+        /* A connected reverse operation already owns this S5 commit. Route
+         * only its validated Modify Bearer request before the generic busy
+         * guard; unrelated Create/Modify/Delete requests keep that guard. */
+        if(gtp2_message.h.type==OGS_GTP2_MODIFY_BEARER_REQUEST_TYPE &&
+            smf_n26_native_gtp(sess,gtp_xact,&gtp2_message)) {
+            ogs_pkbuf_free(recvbuf);break;
+        }
+        if ((smf_n26_operation_busy(sess) || (sess &&
+                    (sess->policy_delete_pending || sess->n26_importing))) &&
+            (gtp2_message.h.type == OGS_GTP2_CREATE_SESSION_REQUEST_TYPE ||
+             gtp2_message.h.type == OGS_GTP2_MODIFY_BEARER_REQUEST_TYPE ||
+             gtp2_message.h.type == OGS_GTP2_DELETE_SESSION_REQUEST_TYPE)) {
+            uint8_t response_type = gtp2_message.h.type == OGS_GTP2_CREATE_SESSION_REQUEST_TYPE ?
+                OGS_GTP2_CREATE_SESSION_RESPONSE_TYPE :
+                gtp2_message.h.type == OGS_GTP2_MODIFY_BEARER_REQUEST_TYPE ?
+                OGS_GTP2_MODIFY_BEARER_RESPONSE_TYPE : OGS_GTP2_DELETE_SESSION_RESPONSE_TYPE;
+            if (sess->n26_operation && gtp2_message.h.type == OGS_GTP2_DELETE_SESSION_REQUEST_TYPE)
+                sess->n26_operation->removal_requested = true;
+            ogs_gtp2_send_error_message(gtp_xact, sess->sgw_s5c_teid,
+                    response_type, OGS_GTP2_CAUSE_SYSTEM_FAILURE);
+            ogs_pkbuf_free(recvbuf);
+            break;
+        }
+
         switch(gtp2_message.h.type) {
         case OGS_GTP2_ECHO_REQUEST_TYPE:
             smf_s5c_handle_echo_request(gtp_xact, &gtp2_message.echo_request);
@@ -164,6 +200,8 @@ void smf_state_operational(ogs_fsm_t *s, smf_event_t *e)
                         OGS_GTP2_CAUSE_CONTEXT_NOT_FOUND);
                 break;
             }
+
+            if (smf_n26_gtp(sess, gtp_xact, &gtp2_message)) break;
 
             if (gtp2_sender_f_teid.teid_presence == true)
                 sess->sgw_s5c_teid = gtp2_sender_f_teid.teid;
@@ -205,6 +243,7 @@ void smf_state_operational(ogs_fsm_t *s, smf_event_t *e)
             break;
         case OGS_GTP2_MODIFY_BEARER_REQUEST_TYPE:
             if (!gtp2_message.h.teid_presence) ogs_error("No TEID");
+            if (smf_n26_gtp(sess, gtp_xact, &gtp2_message)) break;
             smf_s5c_handle_modify_bearer_request(
                 sess, gtp_xact, recvbuf,
                 &gtp2_message.modify_bearer_request, &gtp2_sender_f_teid);
@@ -503,6 +542,11 @@ void smf_state_operational(ogs_fsm_t *s, smf_event_t *e)
             break;
         }
 
+        if (service_name_id == OpenAPI_service_name_nsmf_pdusession &&
+            smf_n26_sbi(stream, &sbi_message)) {
+            ogs_sbi_message_free(&sbi_message);
+            break;
+        }
         switch (service_name_id) {
         case OpenAPI_service_name_nnrf_nfm:
 
@@ -556,9 +600,10 @@ void smf_state_operational(ogs_fsm_t *s, smf_event_t *e)
 
                         if (!sess) {
                             ogs_warn("Not found [%s]", sbi_message.h.uri);
-                            smf_sbi_send_sm_context_update_error_log(
+                            smf_sbi_send_sm_context_update_app_error(
                                     stream, OGS_SBI_HTTP_STATUS_NOT_FOUND,
-                                    "Not found", sbi_message.h.uri);
+                                    OGS_SBI_APP_ERRNO_CONTEXT_NOT_FOUND,
+                                    OpenAPI_up_cnx_state_DEACTIVATED);
                         }
                         break;
 
@@ -747,7 +792,7 @@ void smf_state_operational(ogs_fsm_t *s, smf_event_t *e)
                     break;
                 }
 
-                sess = smf_sess_find_by_sm_context_ref(
+                sess = smf_policy_find_by_callback_ref(
                         sbi_message.h.resource.component[1]);
 
                 if (!sess) {
@@ -998,6 +1043,23 @@ void smf_state_operational(ogs_fsm_t *s, smf_event_t *e)
                 e->h.sbi.data = OGS_UINT_TO_POINTER(sbi_xact->assoc_stream_id);
 
             e->h.sbi.state = sbi_xact->state;
+            if(sbi_xact->state==SMF_N26_NATIVE_SDM_CHANGE && sbi_xact->user_data &&
+                sbi_xact->user_data_free==smf_n26_native_uecm_token_free)
+                native_uecm_token=*(smf_n26_native_uecm_token_t *)sbi_xact->user_data;
+            if(sbi_xact->state==SMF_N26_VISITED_STATE && sbi_xact->user_data &&
+                sbi_xact->user_data_free==smf_n26_visited_token_free)
+                visited_token=*(smf_n26_visited_token_t *)sbi_xact->user_data;
+
+            /* Dispatch is synchronous; copy before xact removal frees its owner. */
+            e->qos_activation_snapshot = NULL;
+            if (sbi_xact->user_data &&
+                    sbi_xact->user_data_free == smf_qos_activation_snapshot_free &&
+                    sbi_xact->service_name == OpenAPI_service_name_nsmf_pdusession &&
+                    sbi_xact->state == SMF_CREATE_STATE_NONE) {
+                qos_activation_snapshot =
+                    *(smf_qos_activation_snapshot_t *)sbi_xact->user_data;
+                e->qos_activation_snapshot = &qos_activation_snapshot;
+            }
 
             ogs_sbi_xact_remove(sbi_xact);
 
@@ -1013,6 +1075,15 @@ void smf_state_operational(ogs_fsm_t *s, smf_event_t *e)
             e->sess_id = sess->id;
             e->h.sbi.message = &sbi_message;
 
+            if(e->h.sbi.state==SMF_N26_VISITED_STATE) {
+                smf_n26_visited_result(sess,&visited_token,&sbi_message);break;
+            }
+            if(e->h.sbi.state==SMF_N26_NATIVE_SDM_CHANGE) {
+                if(native_uecm_token.sess_id==sess->id)smf_n26_native_sdm_result(sess,native_uecm_token.generation,&sbi_message);
+                break;
+            }
+            if (smf_policy_handle_response(sess, e->h.sbi.state, &sbi_message))
+                break;
             ogs_fsm_dispatch(&sess->sm, e);
             break;
 
@@ -1041,6 +1112,10 @@ void smf_state_operational(ogs_fsm_t *s, smf_event_t *e)
             state = sbi_xact->state;
             ogs_assert(state);
 
+            if((state==SMF_N26_NATIVE_UECM_REGISTER || state==SMF_N26_NATIVE_SDM_CHANGE) && sbi_xact->user_data &&
+                sbi_xact->user_data_free==smf_n26_native_uecm_token_free)
+                native_uecm_token=*(smf_n26_native_uecm_token_t *)sbi_xact->user_data;
+
             ogs_sbi_xact_remove(sbi_xact);
 
             sess = smf_sess_find_by_id(sbi_object_id);
@@ -1050,6 +1125,13 @@ void smf_state_operational(ogs_fsm_t *s, smf_event_t *e)
             }
             smf_ue = smf_ue_find_by_id(sess->smf_ue_id);
             ogs_assert(smf_ue);
+
+            if(state==SMF_N26_NATIVE_UECM_REGISTER) {
+                if(native_uecm_token.sess_id==sess->id)
+                    smf_n26_native_uecm_result(sess,native_uecm_token.generation,sbi_message.res_status);
+                else ogs_error("N26 UECM completion has no matching operation token");
+                break;
+            }
 
             if (state == SMF_UECM_STATE_REGISTERED ||
                 state == SMF_UECM_STATE_REGISTERED_HR) {
@@ -1371,6 +1453,13 @@ void smf_state_operational(ogs_fsm_t *s, smf_event_t *e)
             ogs_assert(sbi_object_id >= OGS_MIN_POOL_ID &&
                     sbi_object_id <= OGS_MAX_POOL_ID);
 
+            state = sbi_xact->state;
+            if(state==SMF_N26_VISITED_STATE && sbi_xact->user_data &&
+                sbi_xact->user_data_free==smf_n26_visited_token_free)
+                visited_token=*(smf_n26_visited_token_t *)sbi_xact->user_data;
+            if((state==SMF_N26_NATIVE_UECM_REGISTER || state==SMF_N26_NATIVE_SDM_CHANGE) && sbi_xact->user_data &&
+                sbi_xact->user_data_free==smf_n26_native_uecm_token_free)
+                native_uecm_token=*(smf_n26_native_uecm_token_t *)sbi_xact->user_data;
             ogs_sbi_xact_remove(sbi_xact);
 
             sess = smf_sess_find_by_id(sbi_object_id);
@@ -1383,6 +1472,39 @@ void smf_state_operational(ogs_fsm_t *s, smf_event_t *e)
 
             ogs_error("[%s:%d] Cannot receive SBI message",
                     smf_ue->supi, sess->psi);
+            if(state==SMF_N26_VISITED_STATE) {
+                ogs_sbi_message_t timeout={0};timeout.res_status=504;
+                smf_n26_visited_result(sess,&visited_token,&timeout);break;
+            }
+            if(state==SMF_N26_NATIVE_SDM_CHANGE) {
+                ogs_sbi_message_t timeout={0};timeout.res_status=504;
+                if(native_uecm_token.sess_id==sess->id)smf_n26_native_sdm_result(sess,native_uecm_token.generation,&timeout);
+                break;
+            }
+            if(state==SMF_N26_NATIVE_UECM_REGISTER) {
+                if(native_uecm_token.sess_id==sess->id)
+                    smf_n26_native_uecm_result(sess,native_uecm_token.generation,OGS_SBI_HTTP_STATUS_GATEWAY_TIMEOUT);
+                break;
+            }
+            if (state == SMF_POLICY_EPS_CREATE || state == SMF_POLICY_EPS_DELETE ||
+                state == SMF_POLICY_ACCESS_UPDATE) {
+                smf_event_t timeout_event = *e;
+                ogs_sbi_message_t timeout_message;
+                memset(&timeout_message, 0, sizeof(timeout_message));
+                timeout_message.res_status = OGS_SBI_HTTP_STATUS_GATEWAY_TIMEOUT;
+                timeout_event.h.id = OGS_EVENT_SBI_CLIENT;
+                timeout_event.sess_id = sess->id;
+                timeout_event.h.sbi.state = state;
+                timeout_event.h.sbi.message = &timeout_message;
+                if (!smf_policy_handle_response(sess, state, &timeout_message))
+                    ogs_fsm_dispatch(&sess->sm, &timeout_event);
+                break;
+            }
+            if (state == 0 && sess->n26_importing &&
+                    HOME_ROUTED_ROAMING_IN_VSMF(sess)) {
+                smf_n26_hr_import_failed(sess, OGS_SBI_HTTP_STATUS_GATEWAY_TIMEOUT, false);
+                break;
+            }
             if (stream) {
                 ogs_assert(true ==
                     ogs_sbi_server_send_error(stream,

@@ -85,6 +85,7 @@ void testgmm_handle_service_accept(test_ue_t *test_ue,
     pdu_session_reactivation_result =
         &service_accept->pdu_session_reactivation_result;
 
+    test_ue->gmm_service_presence = service_accept->presencemask;
     test_ue->pdu_session_status = 0;
     test_ue->pdu_session_reactivation_result = 0;
     if (service_accept->presencemask &
@@ -178,6 +179,12 @@ void testgmm_handle_security_mode_command(test_ue_t *test_ue,
 
     test_ue->nas.ksi = ngksi->value;
 
+    test_ue->n26_eps_algorithms_received=(security_mode_command->presencemask &
+        OGS_NAS_5GS_SECURITY_MODE_COMMAND_SELECTED_EPS_NAS_SECURITY_ALGORITHMS_PRESENT)!=0;
+    if(test_ue->n26_eps_algorithms_received) {
+        test_ue->n26_eps_integrity=security_mode_command->selected_eps_nas_security_algorithms.type_of_integrity_protection_algorithm;
+        test_ue->n26_eps_cipher=security_mode_command->selected_eps_nas_security_algorithms.type_of_ciphering_algorithm;
+    }
     test_ue->security_context_available = 1;
 }
 
@@ -187,6 +194,10 @@ void testgmm_handle_configuration_update_command(test_ue_t *test_ue,
 {
     ogs_assert(test_ue);
     ogs_assert(configuration_update_command);
+    test_ue->configuration_update_ack_requested =
+        (configuration_update_command->presencemask &
+         OGS_NAS_5GS_CONFIGURATION_UPDATE_COMMAND_CONFIGURATION_UPDATE_INDICATION_PRESENT) &&
+        configuration_update_command->configuration_update_indication.acknowledgement_requested;
     if (configuration_update_command->presencemask &
             OGS_NAS_5GS_CONFIGURATION_UPDATE_COMMAND_5G_GUTI_PRESENT) {
         ogs_nas_5gs_mobile_identity_t *mobile_identity = NULL;

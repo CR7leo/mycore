@@ -21,6 +21,7 @@
 #include "ngap-build.h"
 #include "gmm-build.h"
 #include "nas-path.h"
+#include "n26.h"
 
 int nas_5gs_send_to_gnb(amf_ue_t *amf_ue, ogs_pkbuf_t *pkbuf)
 {
@@ -91,6 +92,8 @@ int nas_5gs_send_registration_accept(amf_ue_t *amf_ue)
     }
 
     ogs_debug("[%s] Registration accept", amf_ue->supi);
+
+    if (amf_n26_registration_accept(amf_ue)) return OGS_OK;
 
     if (amf_ue->next.m_tmsi) {
         if (amf_ue->t3550.pkbuf) {
@@ -1101,6 +1104,10 @@ int nas_5gs_send_back_gsm_message(
         return OGS_NOTFOUND;
     }
 
+    if (sess->n26_pdn) {
+        amf_n26_fail_session(sess);
+        return OGS_OK;
+    }
     ogs_assert(sess->payload_container_type);
     ogs_assert(sess->payload_container);
 

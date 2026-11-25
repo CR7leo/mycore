@@ -18,6 +18,8 @@
  */
 
 #include "mme-event.h"
+#include "n26.h"
+#include "n26-target.h"
 #include "mme-timer.h"
 #include "s1ap-handler.h"
 #include "mme-gn-handler.h"
@@ -557,6 +559,9 @@ static void common_register_state(ogs_fsm_t *s, mme_event_t *e,
                 break;
             }
 
+            if (mme_n26_tau(mme_ue, &message->emm.tracking_area_update_request,
+                        e->pkbuf, h.integrity_protected)) break;
+
             if (emm_tau_request_ue_comes_from_gb_or_iu(&message->emm.tracking_area_update_request)) {
                 ogs_info("TAU request : UE comes from SGSN, attempt retrieving context");
                 guti_to_rai_ptmsi(&mme_ue->next.guti, &rai, NULL);
@@ -623,6 +628,8 @@ static void common_register_state(ogs_fsm_t *s, mme_event_t *e,
              * the UEContextReleaseCommand/Complete with the eNB
              */
             CLEAR_S1_CONTEXT(mme_ue);
+
+            mme_n26_target_tau_identity(mme_ue);
 
             /*
              * <EMM-IDLE State>
@@ -757,8 +764,10 @@ static void common_register_state(ogs_fsm_t *s, mme_event_t *e,
             }
 
             if (MME_NEXT_GUTI_IS_AVAILABLE(mme_ue)) {
-                ogs_fatal("MME does not create new GUTI");
-                ogs_assert_if_reached();
+                if(!mme_n26_target_tau_identity(mme_ue)) {
+                    ogs_fatal("MME does not create new GUTI");
+                    ogs_assert_if_reached();
+                }
                 OGS_FSM_TRAN(s, &emm_state_initial_context_setup);
             } else {
                 OGS_FSM_TRAN(s, &emm_state_registered);

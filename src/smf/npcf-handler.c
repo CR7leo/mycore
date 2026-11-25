@@ -24,6 +24,8 @@
 #include "binding.h"
 
 #include "npcf-handler.h"
+#include "gx-handler.h"
+#include "n26.h"
 
 static void update_authorized_pcc_rule_and_qos(
         smf_sess_t *sess, OpenAPI_sm_policy_decision_t *SmPolicyDecision)
@@ -335,6 +337,8 @@ bool smf_npcf_smpolicycontrol_handle_create(
     ogs_pfcp_qer_t *qer = NULL;
 
     OpenAPI_sm_policy_decision_t *SmPolicyDecision = NULL;
+    ogs_qos_t previous_qos;
+    ogs_bitrate_t previous_ambr;
     OpenAPI_lnode_t *node = NULL;
 
 #define MAX_TRIGGER_ID 128
@@ -355,6 +359,8 @@ bool smf_npcf_smpolicycontrol_handle_create(
     ogs_assert(smf_ue);
 
     ogs_assert(recvmsg);
+    previous_qos = sess->session.qos;
+    previous_ambr = sess->session.ambr;
 
     if (!recvmsg->http.location) {
         ogs_error("[%s:%d] No http.location", smf_ue->supi, sess->psi);
@@ -530,6 +536,17 @@ bool smf_npcf_smpolicycontrol_handle_create(
     /*********************************************************************
      * Send PFCP Session Establiashment Request to the UPF
      *********************************************************************/
+
+    /* EPS keeps its existing bearer and GTP transaction. The caller waits
+     * for any independent Gy result before establishing the EPS PFCP state. */
+    if (sess->epc) {
+        sess->gtp.create_session_response_bearer_qos =
+            memcmp(&previous_qos,&sess->session.qos,sizeof(previous_qos)) != 0;
+        sess->gtp.create_session_response_apn_ambr =
+            previous_ambr.uplink != sess->session.ambr.uplink ||
+            previous_ambr.downlink != sess->session.ambr.downlink;
+        return smf_epc_prepare_default_bearer(sess);
+    }
 
     /* Select UPF based on UE Location Information */
     smf_sess_select_upf(sess);
@@ -765,6 +782,11 @@ bool smf_npcf_smpolicycontrol_handle_update_notify(
 
     ogs_assert(sess);
     ogs_assert(stream);
+    if (smf_n26_operation_busy(sess) || sess->policy_delete_pending || sess->n26_importing) {
+        ogs_sbi_server_send_error(stream, 409, recvmsg,
+                "PDN resource operation pending; policy delta was not applied", NULL, NULL);
+        return false;
+    }
     smf_ue = smf_ue_find_by_id(sess->smf_ue_id);
     ogs_assert(smf_ue);
 
@@ -784,12 +806,29 @@ bool smf_npcf_smpolicycontrol_handle_update_notify(
         goto cleanup;
     }
 
+    /* An empty policy delta acknowledges the association without replaying
+     * the previous bearer operation (e.g. a lost-context recovery check). */
+    if (!SmPolicyDecision->pcc_rules && !SmPolicyDecision->qos_decs &&
+        !SmPolicyDecision->sess_rules) {
+        ogs_sbi_send_http_status_no_content(stream);
+        return true;
+    }
+
     /* Update authorized PCC rule & QoS */
     update_authorized_pcc_rule_and_qos(sess, SmPolicyDecision);
 
     ogs_assert(true == ogs_sbi_send_http_status_no_content(stream));
 
-    smf_qos_flow_binding(sess);
+    if (sess->epc) {
+        int i;
+        for (i = 0; i < sess->policy.num_of_pcc_rule; i++) {
+            ogs_pcc_rule_t *rule = &sess->policy.pcc_rule[i];
+            if (!rule->name && rule->id) rule->name = ogs_strdup(rule->id);
+        }
+        smf_bearer_binding(sess);
+    } else {
+        smf_qos_flow_binding(sess);
+    }
 
     return true;
 
@@ -812,6 +851,12 @@ bool smf_npcf_smpolicycontrol_handle_terminate_notify(
 
     ogs_assert(sess);
     ogs_assert(stream);
+    if (smf_n26_operation_busy(sess) || sess->policy_delete_pending || sess->n26_importing) {
+        if (sess->n26_operation) sess->n26_operation->removal_requested = true;
+        ogs_sbi_server_send_error(stream, 409, recvmsg,
+                "PDN cleanup request retained behind active resource operation", NULL, NULL);
+        return false;
+    }
     smf_ue = smf_ue_find_by_id(sess->smf_ue_id);
     ogs_assert(smf_ue);
 

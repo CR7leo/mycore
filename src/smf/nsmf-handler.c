@@ -18,12 +18,37 @@
  */
 
 #include "sbi-path.h"
+#include "n26.h"
+#include "n26-s8.h"
 #include "nas-path.h"
 #include "ngap-path.h"
 #include "pfcp-path.h"
 #include "local-path.h"
 #include "gsm-handler.h"
 #include "nsmf-handler.h"
+
+static void parse_home_gpsi(smf_ue_t *ue, const char *gpsi)
+{
+    char *type, *owned;
+    if (!gpsi) return;
+    /* N7 and AF binding use the standard GPSI string, not only its BCD
+     * MSISDN representation. Own it after the N16 message is destroyed. */
+    owned = ogs_strdup(gpsi);
+    ogs_assert(owned);
+    if (ue->gpsi) ogs_free(ue->gpsi);
+    ue->gpsi = owned;
+    type = ogs_id_get_type(ue->gpsi);
+    if (type) {
+        if (!strncmp(type, OGS_ID_GPSI_TYPE_MSISDN, strlen(OGS_ID_GPSI_TYPE_MSISDN))) {
+            char *value = ogs_id_get_value(ue->gpsi);
+            ogs_cpystrn(ue->msisdn_bcd, value,
+                ogs_min(strlen(value), OGS_MAX_MSISDN_BCD_LEN)+1);
+            ogs_bcd_to_buffer(ue->msisdn_bcd, ue->msisdn, &ue->msisdn_len);
+            ogs_free(value);
+        }
+        ogs_free(type);
+    }
+}
 
 bool smf_nsmf_handle_create_sm_context(
     smf_sess_t *sess, ogs_sbi_stream_t *stream, ogs_sbi_message_t *message)
@@ -68,38 +93,40 @@ bool smf_nsmf_handle_create_sm_context(
         return false;
     }
 
-    n1SmMsg = SmContextCreateData->n1_sm_msg;
-    if (!n1SmMsg || !n1SmMsg->content_id) {
-        ogs_error("[%s:%d] No n1SmMsg", smf_ue->supi, sess->psi);
-        smf_sbi_send_sm_context_create_error(stream,
-                OGS_SBI_HTTP_STATUS_BAD_REQUEST, OGS_SBI_APP_ERRNO_NULL,
-                "No n1SmMsg", smf_ue->supi, NULL);
-        return false;
+    if (!sess->n26_importing) {
+        n1SmMsg = SmContextCreateData->n1_sm_msg;
+        if (!n1SmMsg || !n1SmMsg->content_id) {
+            ogs_error("[%s:%d] No n1SmMsg", smf_ue->supi, sess->psi);
+            smf_sbi_send_sm_context_create_error(stream,
+                    OGS_SBI_HTTP_STATUS_BAD_REQUEST, OGS_SBI_APP_ERRNO_NULL,
+                    "No n1SmMsg", smf_ue->supi, NULL);
+            return false;
+        }
+
+        n1smbuf = ogs_sbi_find_part_by_content_id(message, n1SmMsg->content_id);
+        if (!n1smbuf) {
+            ogs_error("[%s:%d] No N1 SM Content [%s]",
+                    smf_ue->supi, sess->psi, n1SmMsg->content_id);
+            smf_sbi_send_sm_context_create_error(stream,
+                    OGS_SBI_HTTP_STATUS_BAD_REQUEST, OGS_SBI_APP_ERRNO_NULL,
+                    "No N1 SM Content", smf_ue->supi, NULL);
+            return false;
+        }
+
+        gsm_header = (ogs_nas_5gsm_header_t *)n1smbuf->data;
+        ogs_assert(gsm_header);
+
+        sess->pti = gsm_header->procedure_transaction_identity;
+        if (sess->pti == OGS_NAS_PROCEDURE_TRANSACTION_IDENTITY_UNASSIGNED) {
+            ogs_error("[%s:%d] No PTI", smf_ue->supi, sess->psi);
+            smf_sbi_send_sm_context_create_error(stream,
+                    OGS_SBI_HTTP_STATUS_BAD_REQUEST, OGS_SBI_APP_ERRNO_NULL,
+                    "No PTI", smf_ue->supi, NULL);
+            return false;
+
+        }
+
     }
-
-    n1smbuf = ogs_sbi_find_part_by_content_id(message, n1SmMsg->content_id);
-    if (!n1smbuf) {
-        ogs_error("[%s:%d] No N1 SM Content [%s]",
-                smf_ue->supi, sess->psi, n1SmMsg->content_id);
-        smf_sbi_send_sm_context_create_error(stream,
-                OGS_SBI_HTTP_STATUS_BAD_REQUEST, OGS_SBI_APP_ERRNO_NULL,
-                "No N1 SM Content", smf_ue->supi, NULL);
-        return false;
-    }
-
-    gsm_header = (ogs_nas_5gsm_header_t *)n1smbuf->data;
-    ogs_assert(gsm_header);
-
-    sess->pti = gsm_header->procedure_transaction_identity;
-    if (sess->pti == OGS_NAS_PROCEDURE_TRANSACTION_IDENTITY_UNASSIGNED) {
-        ogs_error("[%s:%d] No PTI", smf_ue->supi, sess->psi);
-        smf_sbi_send_sm_context_create_error(stream,
-                OGS_SBI_HTTP_STATUS_BAD_REQUEST, OGS_SBI_APP_ERRNO_NULL,
-                "No PTI", smf_ue->supi, NULL);
-        return false;
-
-    }
-
     if (!SmContextCreateData->dnn) {
         ogs_error("[%s:%d] No DNN", smf_ue->supi, sess->psi);
         n1smbuf = gsm_build_pdu_session_establishment_reject(sess,
@@ -172,6 +199,7 @@ bool smf_nsmf_handle_create_sm_context(
         return false;
     }
 
+    if (!sess->n26_visited || (SmContextCreateData->ue_location && SmContextCreateData->ue_location->nr_location)) {
     if (!SmContextCreateData->ue_location ||
         !SmContextCreateData->ue_location->nr_location) {
         ogs_error("[%s:%d] No UeLocation", smf_ue->supi, sess->psi);
@@ -197,6 +225,7 @@ bool smf_nsmf_handle_create_sm_context(
         return false;
     }
 
+    }
     if (!SmContextCreateData->sm_context_status_uri) {
         ogs_error("[%s:%d] No SmContextStatusNotification",
                 smf_ue->supi, sess->psi);
@@ -275,8 +304,9 @@ bool smf_nsmf_handle_create_sm_context(
     sess->an_type = SmContextCreateData->an_type;
     sess->sbi_rat_type = SmContextCreateData->rat_type;
 
-    ogs_sbi_parse_nr_location(&sess->nr_tai, &sess->nr_cgi, NrLocation);
-    if (NrLocation->ue_location_timestamp)
+    if(NrLocation)ogs_sbi_parse_nr_location(&sess->nr_tai, &sess->nr_cgi, NrLocation);
+    else sess->nr_tai.plmn_id=sess->serving_plmn_id; /* target cell is known only at Notify */
+    if (NrLocation && NrLocation->ue_location_timestamp)
         ogs_sbi_time_from_string(&sess->ue_location_timestamp,
                 NrLocation->ue_location_timestamp);
 
@@ -455,6 +485,9 @@ bool smf_nsmf_handle_create_sm_context(
         ogs_freeaddrinfo(addr6);
     }
 
+    if (sess->n26_importing && !HOME_ROUTED_ROAMING_IN_VSMF(sess))
+        return smf_n26_import_start(sess, stream);
+
     if (!HOME_ROUTED_ROAMING_IN_VSMF(sess)) {
     /***********************************************************************
      * CASE 1 - Non-Roaming or LBO
@@ -481,7 +514,7 @@ bool smf_nsmf_handle_create_sm_context(
      * If Home-Routed Roaming,
      * Send HTTP_STATUS_CREATED(/nsmf-pdusession/v1/sm-context) to the AMF
      *********************************************************************/
-    smf_sbi_send_sm_context_created_data(sess, stream);
+    if (!sess->n26_importing) smf_sbi_send_sm_context_created_data(sess, stream);
 
     /* Select UPF based on UE Location Information */
     smf_sess_select_upf(sess);
@@ -570,8 +603,7 @@ bool smf_nsmf_handle_create_sm_context(
 
     /* Save N1 SM Message and send it to H-SMF */
     if (sess->n1SmBufFromUe) ogs_pkbuf_free(sess->n1SmBufFromUe);
-    sess->n1SmBufFromUe = ogs_pkbuf_copy(n1smbuf);
-    ogs_assert(sess->n1SmBufFromUe);
+    sess->n1SmBufFromUe = n1smbuf ? ogs_pkbuf_copy(n1smbuf) : NULL;
 
     ogs_assert(OGS_OK ==
             smf_5gc_pfcp_send_session_establishment_request(sess, NULL, 0));
@@ -600,6 +632,12 @@ bool smf_nsmf_handle_update_sm_context(
     ogs_assert(message);
 
     ogs_assert(sess);
+    if (smf_n26_operation_busy(sess)) {
+        if (false) sess->n26_operation->removal_requested = true;
+        ogs_sbi_server_send_error(stream, 409, message,
+                "PDN resource operation pending; request was not applied", NULL, NULL);
+        return false;
+    }
     smf_ue = smf_ue_find_by_id(sess->smf_ue_id);
     ogs_assert(smf_ue);
 
@@ -802,61 +840,14 @@ bool smf_nsmf_handle_update_sm_context(
                 smf_sbi_send_sm_context_updated_data_up_cnx_state(
                         sess, stream, OpenAPI_up_cnx_state_DEACTIVATED);
             } else {
-                if (HOME_ROUTED_ROAMING_IN_VSMF(sess)) {
-    /*
-     * UE-requested PDU Session Modification(DEACTIVATED)
-     *
-     * For Home Routed Roaming, delegate PFCP deactivation to H-SMF by
-     * sending UP_CNX_STATE=DEACTIVATED via HsmfUpdateData.
-     *
-     * 1.  V*: OpenAPI_request_indication_UE_REQ_PDU_SES_MOD
-     * 2.  V*: smf_nsmf_pdusession_build_hsmf_update_data
-     *         SMF_UPDATE_STATE_HR_DEACTIVATED
-     * 3.  H: smf_nsmf_handle_update_data_in_hsmf
-     * 4.  H: OpenAPI_request_indication_UE_REQ_PDU_SES_MOD
-     * 5.  H: OGS_PFCP_MODIFY_HOME_ROUTED_ROAMING|OGS_PFCP_MODIFY_DL_ONLY|
-     *        OGS_PFCP_MODIFY_DEACTIVATE
-     * 6.  H: ogs_sbi_send_http_status_no_content
-     * 7.  V: case SMF_UPDATE_STATE_HR_DEACTIVATED:
-     * 8.  V: smf_sbi_send_sm_context_updated_data_up_cnx_state(
-     *          OpenAPI_up_cnx_state_DEACTIVATED)
-     */
-                    sess->nsmf_param.request_indication =
-                        OpenAPI_request_indication_UE_REQ_PDU_SES_MOD;
-
-                    sess->nsmf_param.up_cnx_state =
-                        OpenAPI_up_cnx_state_DEACTIVATED;
-
-                    if (SmContextUpdateData->ue_location)
-                        sess->nsmf_param.ue_location = true;
-                    if (SmContextUpdateData->ue_time_zone)
-                        sess->nsmf_param.ue_timezone = true;
-
-                    if (SmContextUpdateData->ng_ap_cause) {
-                        OpenAPI_ng_ap_cause_t *ngApCause =
-                            SmContextUpdateData->ng_ap_cause;
-                        sess->nsmf_param.ngap_cause.group = ngApCause->group;
-                        sess->nsmf_param.ngap_cause.value = ngApCause->value;
-                    }
-
-                    r = smf_sbi_discover_and_send(
-                            OpenAPI_service_name_nsmf_pdusession, NULL,
-                            smf_nsmf_pdusession_build_hsmf_update_data,
-                            sess, stream, SMF_UPDATE_STATE_DEACTIVATED, NULL);
-                    ogs_expect(r == OGS_OK);
-                    ogs_assert(r != OGS_ERROR);
-
-                } else {
-/*
- * For non-HRR sessions, directly send PFCP PDR modification with
- * DL-only deactivation to the local UPF.
- */
-                    ogs_assert(OGS_OK ==
-                        smf_5gc_pfcp_send_all_pdr_modification_request(
-                            sess, stream,
-                            OGS_PFCP_MODIFY_DL_ONLY|OGS_PFCP_MODIFY_DEACTIVATE,
-                            0, 0));
-                }
+                /* TS 23.502 4.2.6: AN release concerns the serving PLMN.
+                 * In HR, retire N3 and buffer at V-UPF so its N4 report
+                 * reaches V-SMF. H-SMF/H-UPF keep the existing N9 path. */
+                ogs_assert(OGS_OK ==
+                    smf_5gc_pfcp_send_all_pdr_modification_request(
+                        sess, stream,
+                        OGS_PFCP_MODIFY_DL_ONLY|OGS_PFCP_MODIFY_DEACTIVATE,
+                        0, 0));
             }
 
         } else if (SmContextUpdateData->up_cnx_state ==
@@ -1151,6 +1142,12 @@ bool smf_nsmf_handle_release_sm_context(
     ogs_assert(stream);
     ogs_assert(message);
     ogs_assert(sess);
+    if (smf_n26_operation_busy(sess)) {
+        if (true) sess->n26_operation->removal_requested = true;
+        ogs_sbi_server_send_error(stream, 409, message,
+                "PDN resource operation pending; request was not applied", NULL, NULL);
+        return false;
+    }
     smf_ue = smf_ue_find_by_id(sess->smf_ue_id);
     ogs_assert(smf_ue);
 
@@ -1564,23 +1561,7 @@ bool smf_nsmf_handle_create_data_in_hsmf(
         }
     }
 
-    if (PduSessionCreateData->gpsi) {
-        type = ogs_id_get_type(PduSessionCreateData->gpsi);
-        if (type) {
-            if (strncmp(type, OGS_ID_GPSI_TYPE_MSISDN,
-                        strlen(OGS_ID_GPSI_TYPE_MSISDN)) == 0) {
-                char *msisdn_bcd = ogs_id_get_value(PduSessionCreateData->gpsi);
-
-                ogs_cpystrn(smf_ue->msisdn_bcd, msisdn_bcd,
-                        ogs_min(strlen(msisdn_bcd), OGS_MAX_MSISDN_BCD_LEN)+1);
-                ogs_bcd_to_buffer(smf_ue->msisdn_bcd,
-                        smf_ue->msisdn, &smf_ue->msisdn_len);
-
-                ogs_free(msisdn_bcd);
-            }
-            ogs_free(type);
-        }
-    }
+    parse_home_gpsi(smf_ue, PduSessionCreateData->gpsi);
 
     sess->request_type = PduSessionCreateData->request_type;
 
@@ -1697,7 +1678,16 @@ bool smf_nsmf_handle_created_data_in_vsmf(
         ogs_assert(ogs_list_next(qos_flow) == NULL);
 
         PduSessionCreatedData = recvmsg->PduSessionCreatedData;
+        if (!PduSessionCreatedData || (!sess->n26_visited && !smf_n26_hr_store(sess, PduSessionCreatedData))) {
+            ogs_error("N26 invalid home EPS interworking information");
+            return false;
+        }
 
+        if (sess->n26_importing) {
+            if (!PduSessionCreatedData->is_pdu_session_id ||
+                PduSessionCreatedData->pdu_session_id < 1 || PduSessionCreatedData->pdu_session_id > 15) return false;
+            sess->psi = PduSessionCreatedData->pdu_session_id;
+        } else {
         n1SmInfoToUe = PduSessionCreatedData->n1_sm_info_to_ue;
         if (!n1SmInfoToUe || !n1SmInfoToUe->content_id) {
             ogs_error("[%s:%d] No n1SmInfoToUe", smf_ue->supi, sess->psi);
@@ -1720,6 +1710,7 @@ bool smf_nsmf_handle_created_data_in_vsmf(
             return false;
         }
 
+        }
         if (!PduSessionCreatedData->pdu_session_type) {
             ogs_error("[%s:%d] No pduSessionType", smf_ue->supi, sess->psi);
             return false;
@@ -2032,6 +2023,7 @@ bool smf_nsmf_handle_created_data_in_vsmf(
 
         ogs_sbi_header_free(&header);
 
+        if (!sess->n26_importing) {
         /* Handle GSM Message from n1SmInfoToUe */
         pdu_session_establishment_accept =
             &nas_message.gsm.pdu_session_establishment_accept;
@@ -2051,6 +2043,7 @@ bool smf_nsmf_handle_created_data_in_vsmf(
                     extended_protocol_configuration_options);
         }
 
+        }
         ogs_assert(OGS_OK ==
                 smf_5gc_pfcp_send_one_qos_flow_modification_request(
                     qos_flow, NULL,
@@ -2117,6 +2110,12 @@ bool smf_nsmf_handle_update_data_in_hsmf(
     ogs_assert(stream);
     ogs_assert(message);
     ogs_assert(sess);
+    if (smf_n26_operation_busy(sess)) {
+        if (false) sess->n26_operation->removal_requested = true;
+        ogs_sbi_server_send_error(stream, 409, message,
+                "PDN resource operation pending; request was not applied", NULL, NULL);
+        return false;
+    }
     smf_ue = smf_ue_find_by_id(sess->smf_ue_id);
     ogs_assert(smf_ue);
 
@@ -2233,6 +2232,7 @@ bool smf_nsmf_handle_update_data_in_hsmf(
     sess->nsmf_param.cause = HsmfUpdateData->cause;
 
     n1SmInfoFromUe = HsmfUpdateData->n1_sm_info_from_ue;
+    memset(&nas_message, 0, sizeof(nas_message));
     if (n1SmInfoFromUe) {
         n1SmBufFromUe = ogs_sbi_find_part_by_content_id(
                 message, n1SmInfoFromUe->content_id);
@@ -2257,6 +2257,22 @@ bool smf_nsmf_handle_update_data_in_hsmf(
     case OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST:
         pdu_session_modification_request =
             &nas_message.gsm.pdu_session_modification_request;
+
+        if (!(pdu_session_modification_request->presencemask &
+                (OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_REQUESTED_QOS_RULES_PRESENT |
+                 OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_REQUESTED_QOS_FLOW_DESCRIPTIONS_PRESENT))) {
+            rv = gsm_handle_control_modification(sess, stream,
+                    pdu_session_modification_request, true);
+            sess->nsmf_param.response_sent = true;
+            return rv == OGS_OK || rv == OGS_DONE;
+        }
+
+        rv = gsm_validate_qos_modification(sess, pdu_session_modification_request);
+        if (rv) {
+            gsm_reject_modification(sess, stream, rv, true);
+            sess->nsmf_param.response_sent = true;
+            return true;
+        }
 
         if (pdu_session_modification_request->presencemask &
             (OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_REQUESTED_QOS_RULES_PRESENT|
@@ -2314,6 +2330,7 @@ bool smf_nsmf_handle_update_data_in_vsmf(
     OpenAPI_vsmf_update_data_t *VsmfUpdateData = NULL;
 
     OpenAPI_list_t *qosFlowsAddModRequestList = NULL;
+    OpenAPI_list_t *completeQosFlows = NULL;
     OpenAPI_list_t *qosFlowsRelRequestList = NULL;
     OpenAPI_qos_flow_profile_t *qosFlowProfile = NULL;
     OpenAPI_lnode_t *node = NULL;
@@ -2327,6 +2344,12 @@ bool smf_nsmf_handle_update_data_in_vsmf(
     ogs_assert(stream);
     ogs_assert(message);
     ogs_assert(sess);
+    if (smf_n26_operation_busy(sess)) {
+        if (false) sess->n26_operation->removal_requested = true;
+        ogs_sbi_server_send_error(stream, 409, message,
+                "PDN resource operation pending; request was not applied", NULL, NULL);
+        return false;
+    }
     smf_ue = smf_ue_find_by_id(sess->smf_ue_id);
     ogs_assert(smf_ue);
 
@@ -2367,6 +2390,7 @@ bool smf_nsmf_handle_update_data_in_vsmf(
     sess->nsmf_param.request_indication = VsmfUpdateData->request_indication;
 
     n1SmInfoToUe = VsmfUpdateData->n1_sm_info_to_ue;
+    memset(&nas_message,0,sizeof(nas_message));
     if (n1SmInfoToUe) {
         n1SmBufToUe = ogs_sbi_find_part_by_content_id(
                 message, n1SmInfoToUe->content_id);
@@ -2523,6 +2547,43 @@ bool smf_nsmf_handle_update_data_in_vsmf(
             }
         }
 
+        completeQosFlows = smf_visited_qos_merge(sess->h_smf_qos_flows_setup_list,
+                VsmfUpdateData->qos_flows_add_mod_request_list,
+                VsmfUpdateData->qos_flows_rel_request_list);
+        if (!completeQosFlows) {
+            smf_sbi_send_vsmf_update_error(stream,400,OGS_SBI_APP_ERRNO_NULL,
+                OGS_5GSM_CAUSE_SEMANTICALLY_INCORRECT_MESSAGE,
+                "Invalid complete home QoS metadata",smf_ue->supi,NULL);
+            return false;
+        }
+
+        if(sess->n26 && (nas_message.gsm.pdu_session_modification_command.presencemask &
+            OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_MAPPED_EPS_BEARER_CONTEXTS_PRESENT)) {
+            smf_n26_s8_delta_t *delta=NULL;
+            if(VsmfUpdateData->eps_bearer_info) {
+                uint8_t qfi[16]={0};OpenAPI_lnode_t *entry;unsigned count=0;bool valid=true;
+                OpenAPI_list_for_each(VsmfUpdateData->qos_flows_add_mod_request_list,entry) {
+                    OpenAPI_qos_flow_add_modify_request_item_t *flow=entry->data;
+                    if(!flow || !flow->is_ebi || flow->ebi<5 || flow->ebi>15 || qfi[flow->ebi] || flow->qfi<1 || flow->qfi>63){valid=false;break;}
+                    qfi[flow->ebi]=flow->qfi;count++;
+                }
+                if(valid && count==(unsigned)VsmfUpdateData->eps_bearer_info->count)delta=smf_n26_s8_delta_new(sess,VsmfUpdateData->eps_bearer_info,qfi);
+                if(!delta) {
+                    CLEAR_QOS_FLOWS_SETUP_LIST(completeQosFlows);
+                    smf_sbi_send_vsmf_update_error(stream,400,OGS_SBI_APP_ERRNO_NULL,OGS_5GSM_CAUSE_SEMANTICALLY_INCORRECT_MESSAGE,
+                        "Invalid confirmed EPS ingress metadata",smf_ue->supi,NULL);return false;
+                }
+            }
+            if(!smf_n26_hr_cache_mapping(sess,&nas_message.gsm.pdu_session_modification_command.mapped_eps_bearer_contexts)) {
+                CLEAR_QOS_FLOWS_SETUP_LIST(completeQosFlows);
+                ogs_free(delta);
+                smf_sbi_send_vsmf_update_error(stream,OGS_SBI_HTTP_STATUS_BAD_REQUEST,OGS_SBI_APP_ERRNO_NULL,
+                    OGS_5GSM_CAUSE_SEMANTICALLY_INCORRECT_MESSAGE,"Invalid complete home mapped EPS context",smf_ue->supi,NULL);
+                return false;
+            }
+            if(delta)smf_n26_s8_delta_publish(sess,delta);
+        } else OGS_NAS_CLEAR_DATA(&sess->h_smf_mapped_eps_bearer_contexts);
+
         qosFlowsAddModRequestList = OpenAPI_list_create();
         ogs_assert(qosFlowsAddModRequestList);
         if (VsmfUpdateData->qos_flows_add_mod_request_list) {
@@ -2571,6 +2632,8 @@ bool smf_nsmf_handle_update_data_in_vsmf(
         else
             OpenAPI_list_free(qosFlowsRelRequestList);
 
+        CLEAR_QOS_FLOWS_SETUP_LIST(sess->h_smf_qos_flows_setup_list);
+        sess->h_smf_qos_flows_setup_list = completeQosFlows;
         sess->pti = OGS_NAS_PROCEDURE_TRANSACTION_IDENTITY_UNASSIGNED;
 
     /*
@@ -2619,7 +2682,7 @@ bool smf_nsmf_handle_update_data_in_vsmf(
 
         if (sess->nsmf_param.request_indication ==
                 OpenAPI_request_indication_NW_REQ_PDU_SES_MOD) {
-            if (sess->establishment_accept_sent == true) {
+            if (sess->establishment_accept_sent || sess->n26_mapped_context_ready) {
                 smf_namf_comm_send_n1_n2_message_transfer(sess, stream, &param);
             } else {
                 if (sess->pending_modification_xact)
@@ -2682,6 +2745,12 @@ bool smf_nsmf_handle_release_data_in_hsmf(
     ogs_assert(stream);
     ogs_assert(message);
     ogs_assert(sess);
+    if (smf_n26_operation_busy(sess)) {
+        if (true) sess->n26_operation->removal_requested = true;
+        ogs_sbi_server_send_error(stream, 409, message,
+                "PDN resource operation pending; request was not applied", NULL, NULL);
+        return false;
+    }
     smf_ue = smf_ue_find_by_id(sess->smf_ue_id);
     ogs_assert(smf_ue);
 

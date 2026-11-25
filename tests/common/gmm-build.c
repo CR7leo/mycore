@@ -411,6 +411,7 @@ ogs_pkbuf_t *testgmm_build_de_registration_request(
     message.gmm.h.message_type = OGS_NAS_5GS_DEREGISTRATION_REQUEST_FROM_UE;
 
     de_registration_type->ksi = test_ue->nas.ksi;
+    de_registration_type->tsc = test_ue->nas.tsc;
     de_registration_type->switch_off = switch_off;
     de_registration_type->access_type = test_ue->nas.access_type;
 

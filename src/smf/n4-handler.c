@@ -18,10 +18,12 @@
  */
 
 #include "context.h"
+#include "n26.h"
 #include "s5c-build.h"
 #include "pfcp-path.h"
 #include "gtp-path.h"
 #include "n4-handler.h"
+#include "n26-s8.h"
 #include "binding.h"
 #include "sbi-path.h"
 #include "ngap-path.h"
@@ -194,6 +196,7 @@ uint8_t smf_5gc_n4_handle_session_establishment_response(
     }
 
     ogs_list_for_each(&sess->pfcp.pdr_list, pdr) {
+        if(smf_n26_s8_is_pdr(sess,pdr))continue;
         far = pdr->far;
         ogs_assert(far);
 
@@ -245,6 +248,7 @@ uint8_t smf_5gc_n4_handle_session_establishment_response(
         return OGS_PFCP_CAUSE_SESSION_CONTEXT_NOT_FOUND;
     }
 
+    if(!smf_n26_s8_assigned(sess))return OGS_PFCP_CAUSE_MANDATORY_IE_INCORRECT;
     /* UP F-SEID */
     up_f_seid = rsp->up_f_seid.data;
     ogs_assert(up_f_seid);
@@ -328,6 +332,7 @@ void smf_5gc_n4_handle_session_modification_response(
         }
 
         ogs_list_for_each_entry(&pdr_to_create_list, pdr, to_create_node) {
+            if(smf_n26_s8_is_pdr(sess,pdr))continue;
             far = pdr->far;
             ogs_assert(far);
 
@@ -405,6 +410,9 @@ void smf_5gc_n4_handle_session_modification_response(
             smf_sbi_send_sm_context_update_error_log(
                     stream, status, "No UP F_TEID", NULL);
         return;
+    }
+    if((flags & OGS_PFCP_MODIFY_CREATE) && !smf_n26_s8_assigned(sess)) {
+        ogs_error("Unconfirmed normal EPS ingress; N16 mapping was not published");return;
     }
 
     if (flags & OGS_PFCP_MODIFY_HOME_ROUTED_ROAMING) {
@@ -527,6 +535,11 @@ void smf_5gc_n4_handle_session_modification_response(
                     ogs_fatal("Invalid flags [0x%llx]", (long long)flags);
                     ogs_assert_if_reached();
                 }
+            } else if ((flags & OGS_PFCP_MODIFY_UL_ONLY) && sess->n26_importing &&
+                       HOME_ROUTED_ROAMING_IN_VSMF(sess)) {
+                ogs_sbi_stream_t *n26_stream = ogs_sbi_stream_find_by_id(sess->n26_stream);
+                if (n26_stream) smf_n26_send_created(sess, n26_stream);
+                sess->n26_stream = OGS_INVALID_POOL_ID;
             } else if (flags & OGS_PFCP_MODIFY_UL_ONLY) {
                 smf_n1_n2_message_transfer_param_t param;
 
@@ -1567,6 +1580,26 @@ uint8_t smf_epc_n4_handle_session_deletion_response(
 
 /* Returns OGS_PFCP_CAUSE_REQUEST_ACCEPTED on success,
  * other cause value on failure */
+/* A downlink report can race the acknowledgement of a new N3 FAR. The
+ * session is not ACTIVATED yet, but another N2 setup would overtake the
+ * in-flight resource operation. Use its actual owner, not a global hold. */
+bool smf_n4_downlink_activation_pending(smf_sess_t *sess)
+{
+    ogs_pfcp_xact_t *xact;
+    /* A report acknowledges buffered traffic, not permission to overtake
+     * an N26 operation whose actual forwarding result is still unknown. */
+    if (smf_n26_operation_busy(sess) || sess->policy_delete_pending) return true;
+    if (!sess->pfcp_node) return false;
+    ogs_list_for_each(&sess->pfcp_node->local_list, xact) {
+        if (xact->local_seid == sess->smf_n4_seid &&
+            xact->org == OGS_PFCP_LOCAL_ORIGINATOR &&
+            (xact->step == 1 || xact->step == 2) &&
+            xact->seq[0].type == OGS_PFCP_SESSION_MODIFICATION_REQUEST_TYPE &&
+            (xact->modify_flags & OGS_PFCP_MODIFY_ACTIVATE)) return true;
+    }
+    return false;
+}
+
 uint8_t smf_n4_handle_session_report_request(
         smf_sess_t *sess, ogs_pfcp_xact_t *pfcp_xact,
         ogs_pfcp_session_report_request_t *pfcp_req)
@@ -1683,7 +1716,10 @@ uint8_t smf_n4_handle_session_report_request(
             return OGS_PFCP_CAUSE_SESSION_CONTEXT_NOT_FOUND;
         }
 
-        switch (sess->up_cnx_state) {
+        if (smf_n4_downlink_activation_pending(sess)) {
+            ogs_debug("[%s:%s] Downlink report during owned N3 activation",
+                    smf_ue->imsi_bcd, sess->session.name);
+        } else switch (sess->up_cnx_state) {
         case OpenAPI_up_cnx_state_NULL:
             /* UE Requested PDU Session is NOT established */
             break;

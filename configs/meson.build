@@ -32,6 +32,8 @@ conf_data.set('build_subprojects_freeDiameter_extensions_dir',
 
 example_conf = '''
     sample.yaml
+    n26.yaml
+    n26-hr.yaml
     attach.yaml
     310014.yaml
     csfb.yaml

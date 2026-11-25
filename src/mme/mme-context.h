@@ -76,6 +76,7 @@ typedef struct served_gummei_s {
 } served_gummei_t;
 
 typedef struct mme_context_s {
+    bool n26_connected_target;
     const char          *diam_conf_path;  /* MME Diameter conf path */
     ogs_diam_config_t   *diam_config;     /* MME Diameter config */
 
@@ -332,6 +333,7 @@ struct enb_ue_s {
 #define S1AP_UE_CTX_REL_S1_HANDOVER_CANCEL                  5
 #define S1AP_UE_CTX_REL_S1_HANDOVER_FAILURE                 6
 #define S1AP_UE_CTX_REL_S1_PAGING                           7
+#define S1AP_UE_CTX_REL_N26_SOURCE_COMPLETE                 8
     uint8_t         ue_ctx_rel_action;
 
     bool            part_of_s1_reset_requested;
@@ -428,6 +430,24 @@ typedef struct mme_ue_memento_s {
 struct mme_ue_s {
     ogs_lnode_t     lnode;
     ogs_pool_id_t   id;
+    bool n26_pending;
+    struct mme_n26_target_coordinator_s *n26_target;
+    enum {
+        MME_N26_HO_NONE,
+        MME_N26_HO_PREPARING,
+        MME_N26_HO_COMMAND_SENT,
+        MME_N26_HO_SOURCE_CLEANING,
+        MME_N26_HO_SOURCE_WAIT_S1,
+        MME_N26_HO_UNKNOWN,
+    } n26_handover_phase;
+    ogs_pool_id_t n26_handover_xact;
+    ogs_pool_id_t n26_source_enb_id, n26_source_sgw_id;
+    unsigned int n26_source_pending, n26_source_total;
+    bool n26_source_started, n26_source_s1_sent;
+    unsigned int n26_pending_sessions;
+    ogs_pool_id_t n26_reply_xact;
+    uint32_t n26_remote_teid;
+    ogs_pkbuf_t *n26_context;
     ogs_fsm_t       sm;     /* A state machine */
 
     struct {
@@ -925,6 +945,8 @@ struct mme_ue_s {
 typedef struct mme_sess_s {
     ogs_lnode_t     lnode;
     ogs_pool_id_t   id;
+    ogs_pool_id_t   n26_source_delete_xact;
+    bool           n26_source_delete_confirmed;
 
     uint8_t         pti;        /* Procedure Trasaction Identity */
 
@@ -933,6 +955,8 @@ typedef struct mme_sess_s {
 
     /* PDN Connectivity Request */
     ogs_nas_request_type_t ue_request_type;
+    /* Preserve the PDN transaction origin across the ESM information exchange. */
+    int esm_information_create_action;
 
     /* mme_bearer_first(sess) : Default Bearer Context */
     ogs_list_t      bearer_list;

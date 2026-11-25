@@ -18,6 +18,7 @@
  */
 
 #include "npcf-build.h"
+#include "policy.h"
 
 ogs_sbi_request_t *smf_npcf_smpolicycontrol_build_create(
         smf_sess_t *sess, void *data)
@@ -35,9 +36,9 @@ ogs_sbi_request_t *smf_npcf_smpolicycontrol_build_create(
     OpenAPI_arp_t Arp;
     OpenAPI_snssai_t sNssai;
     OpenAPI_user_location_t ueLocation;
+    char eps_gpsi[OGS_MAX_MSISDN_BCD_LEN + 8];
 
     ogs_assert(sess);
-    ogs_assert(sess->sm_context_ref);
     ogs_assert(sess->session.name);
     smf_ue = smf_ue_find_by_id(sess->smf_ue_id);
     ogs_assert(smf_ue);
@@ -79,6 +80,10 @@ ogs_sbi_request_t *smf_npcf_smpolicycontrol_build_create(
 
     /* GPSI */
     SmPolicyContextData.gpsi = smf_ue->gpsi;
+    if (!SmPolicyContextData.gpsi && sess->epc && smf_ue->msisdn_bcd[0]) {
+        ogs_snprintf(eps_gpsi,sizeof(eps_gpsi),"msisdn-%s",smf_ue->msisdn_bcd);
+        SmPolicyContextData.gpsi = eps_gpsi;
+    }
 
     /*
      * Use ogs_sbi_supi_in_vplmn() instead of ogs_sbi_plmn_id_in_vplmn().
@@ -116,10 +121,14 @@ ogs_sbi_request_t *smf_npcf_smpolicycontrol_build_create(
      * The DNN of the PDU session, a full DNN with both the Network Identifier
      * and Operator Identifier, or a DNN with the Network Identifier only
      */
-    if (ogs_sbi_supi_in_vplmn(smf_ue->supi) == true) {
+    if (sess->full_dnn) {
+        SmPolicyContextData.dnn = ogs_strdup(sess->full_dnn);
+    } else if (ogs_sbi_supi_in_vplmn(smf_ue->supi) == true ||
+            (smf_self()->unified_n7 && smf_self()->policy_home_present)) {
         char *dnn_oi = NULL;
 
-        dnn_oi = ogs_dnn_oi_from_plmn_id(&sess->home_plmn_id);
+        dnn_oi = ogs_dnn_oi_from_plmn_id(smf_self()->unified_n7 && smf_self()->policy_home_present ?
+                &smf_self()->policy_home_plmn : &sess->home_plmn_id);
         ogs_assert(dnn_oi);
 
         SmPolicyContextData.dnn =
@@ -144,14 +153,15 @@ ogs_sbi_request_t *smf_npcf_smpolicycontrol_build_create(
     header.api.version = (char *)OGS_SBI_API_V1;
     header.resource.component[0] =
             (char *)OGS_SBI_RESOURCE_NAME_SM_POLICY_NOTIFY;
-    header.resource.component[1] = sess->sm_context_ref;
+    header.resource.component[1] = (char *)smf_policy_callback_ref(sess);
     SmPolicyContextData.notification_uri = ogs_sbi_server_uri(server, &header);
     if (!SmPolicyContextData.notification_uri) {
         ogs_error("No notification_uri");
         goto end;
     }
 
-    SmPolicyContextData.rat_type = OpenAPI_rat_type_NR;
+    SmPolicyContextData.access_type = OpenAPI_access_type_3GPP_ACCESS;
+    SmPolicyContextData.rat_type = sess->epc ? OpenAPI_rat_type_EUTRA : OpenAPI_rat_type_NR;
 
     SmPolicyContextData.serving_network =
         ogs_sbi_build_plmn_id_nid(&sess->serving_plmn_id);
@@ -160,8 +170,12 @@ ogs_sbi_request_t *smf_npcf_smpolicycontrol_build_create(
         goto end;
     }
 
-    ueLocation.nr_location = ogs_sbi_build_nr_location(
-            &sess->nr_tai, &sess->nr_cgi);
+    if (sess->epc) {
+        ueLocation.eutra_location = smf_policy_build_eutra_location(sess);
+    } else {
+        ueLocation.nr_location = ogs_sbi_build_nr_location(&sess->nr_tai, &sess->nr_cgi);
+    }
+    if (!sess->epc) {
     if (!ueLocation.nr_location) {
         ogs_error("ueLocation.nr_location");
         goto end;
@@ -169,6 +183,7 @@ ogs_sbi_request_t *smf_npcf_smpolicycontrol_build_create(
     if (sess->ue_location_timestamp)
         ueLocation.nr_location->ue_location_timestamp =
             ogs_sbi_gmtime_string(sess->ue_location_timestamp);
+    }
 
     SmPolicyContextData.user_location_info = &ueLocation;
 
@@ -299,6 +314,8 @@ end:
             ogs_free(ueLocation.nr_location->ue_location_timestamp);
         ogs_sbi_free_nr_location(ueLocation.nr_location);
     }
+    if (ueLocation.eutra_location)
+        OpenAPI_eutra_location_free(ueLocation.eutra_location);
     if (SmPolicyContextData.ue_time_zone)
         ogs_free(SmPolicyContextData.ue_time_zone);
 
@@ -322,6 +339,32 @@ end:
     return request;
 }
 
+ogs_sbi_request_t *smf_npcf_smpolicycontrol_build_update(
+        smf_sess_t *sess, void *data)
+{
+    ogs_sbi_message_t message;
+    OpenAPI_sm_policy_update_context_data_t update;
+    ogs_sbi_request_t *request;
+    bool to_eps = data && *(bool *)data;
+    if (!PCF_SM_POLICY_ASSOCIATED(sess)) return NULL;
+    memset(&message, 0, sizeof(message));
+    memset(&update, 0, sizeof(update));
+    message.h.method = (char *)OGS_SBI_HTTP_METHOD_POST;
+    message.h.uri = ogs_msprintf("%s/update", sess->policy_association.resource_uri);
+    update.rat_type = to_eps ? OpenAPI_rat_type_EUTRA : OpenAPI_rat_type_NR;
+    update.access_type = OpenAPI_access_type_3GPP_ACCESS;
+    update.serving_network = ogs_sbi_build_plmn_id_nid(&sess->serving_plmn_id);
+    update.rep_policy_ctrl_req_triggers = OpenAPI_list_create();
+    OpenAPI_list_add(update.rep_policy_ctrl_req_triggers,
+            (void *)OpenAPI_policy_control_request_trigger_RAT_TY_CH);
+    message.SmPolicyUpdateContextData = &update;
+    request = ogs_sbi_build_request(&message);
+    OpenAPI_list_free(update.rep_policy_ctrl_req_triggers);
+    ogs_sbi_free_plmn_id_nid(update.serving_network);
+    ogs_free(message.h.uri);
+    return request;
+}
+
 ogs_sbi_request_t *smf_npcf_smpolicycontrol_build_delete(
         smf_sess_t *sess, void *data)
 {
@@ -337,7 +380,6 @@ ogs_sbi_request_t *smf_npcf_smpolicycontrol_build_delete(
     OpenAPI_lnode_t *node = NULL;
 
     ogs_assert(sess);
-    ogs_assert(sess->sm_context_ref);
     smf_ue = smf_ue_find_by_id(sess->smf_ue_id);
     ogs_assert(smf_ue);
     ogs_assert(sess->policy_association.resource_uri);

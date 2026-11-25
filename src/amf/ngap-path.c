@@ -23,6 +23,7 @@
 
 #include "ngap-build.h"
 #include "ngap-path.h"
+#include "n26-target-context.h"
 #include "nas-security.h"
 #include "nas-path.h"
 #include "sbi-path.h"
@@ -631,6 +632,9 @@ int ngap_send_handover_request(amf_ue_t *amf_ue)
         ogs_error("UE(amf-ue) context has already been removed");
         return OGS_NOTFOUND;
     }
+
+    if (amf_ue->n26_target)
+        return amf_n26_target_context_send(amf_ue->n26_target);
 
     source_ue = ran_ue_find_by_id(amf_ue->ran_ue_id);
     if (!source_ue) {

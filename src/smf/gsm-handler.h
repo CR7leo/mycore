@@ -40,6 +40,13 @@ int gsm_handle_pdu_session_modification_qos_flow_descriptions(
         ogs_nas_qos_flow_descriptions_t *requested_qos_flow_descriptions,
         uint64_t *pfcp_flags);
 
+/* OGS_DONE means a modification reject was sent; retain the active session. */
+int gsm_handle_control_modification(smf_sess_t *sess, ogs_sbi_stream_t *stream,
+        ogs_nas_5gs_pdu_session_modification_request_t *request, bool home);
+int gsm_reject_modification(smf_sess_t *sess, ogs_sbi_stream_t *stream,
+        uint8_t cause, bool home);
+ogs_nas_5gsm_cause_t gsm_validate_qos_modification(smf_sess_t *sess,
+        ogs_nas_5gs_pdu_session_modification_request_t *request);
 int gsm_handle_pdu_session_modification_request(
         smf_sess_t *sess, ogs_sbi_stream_t *stream,
         ogs_nas_5gs_pdu_session_modification_request_t *

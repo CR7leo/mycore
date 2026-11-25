@@ -32,6 +32,10 @@ ogs_pkbuf_t *smf_n4_build_pdr_to_modify_list(
         uint8_t type, smf_sess_t *sess, ogs_pfcp_xact_t *xact);
 ogs_pkbuf_t *smf_n4_build_qos_flow_to_modify_list(
         uint8_t type, smf_sess_t *sess, ogs_pfcp_xact_t *xact);
+ogs_pkbuf_t *smf_n4_build_qos_activation_snapshot(
+        uint8_t type, smf_sess_t *sess,
+        const smf_qos_activation_snapshot_t *snapshot);
+
 ogs_pkbuf_t *smf_n4_build_session_deletion_request(
         uint8_t type, smf_sess_t *sess);
 

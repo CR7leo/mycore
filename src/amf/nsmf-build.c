@@ -148,6 +148,11 @@ ogs_sbi_request_t *amf_nsmf_pdusession_build_create_sm_context(
 
     n1SmMsg.content_id = (char *)OGS_SBI_CONTENT_5GNAS_SM_ID;
     SmContextCreateData.n1_sm_msg = &n1SmMsg;
+    if (sess->n26_pdn) {
+        SmContextCreateData.is_pdu_session_id = false;
+        SmContextCreateData.n1_sm_msg = NULL;
+        SmContextCreateData.ue_eps_pdn_connection = sess->n26_pdn;
+    }
 
     SmContextCreateData.an_type = amf_ue->nas.access_type;
     SmContextCreateData.rat_type = amf_ue_rat_type(amf_ue);
@@ -174,7 +179,8 @@ ogs_sbi_request_t *amf_nsmf_pdusession_build_create_sm_context(
     header.resource.component[0] = amf_ue->supi;
     header.resource.component[1] =
         (char *)OGS_SBI_RESOURCE_NAME_SM_CONTEXT_STATUS;
-    header.resource.component[2] = ogs_msprintf("%d", sess->psi);
+    header.resource.component[2] = sess->n26_pdn ?
+        ogs_msprintf("n26-%u", sess->id) : ogs_msprintf("%d", sess->psi);
     if (!header.resource.component[2]) {
         ogs_error("No header.resource.component[2]");
         goto end;
@@ -198,7 +204,8 @@ ogs_sbi_request_t *amf_nsmf_pdusession_build_create_sm_context(
             h_smf_instance = OGS_SBI_GET_NF_INSTANCE(
                     sess->sbi.home_nsmf_pdusession);
             ogs_assert(h_smf_instance);
-            h_smf_client = NF_INSTANCE_CLIENT(h_smf_instance);
+            h_smf_client = ogs_sbi_client_find_by_service(h_smf_instance,
+                    OpenAPI_service_name_nsmf_pdusession);
             ogs_assert(h_smf_client);
 
             SmContextCreateData.h_smf_id = h_smf_instance->id;

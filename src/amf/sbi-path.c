@@ -21,6 +21,8 @@
 #include "nas-path.h"
 #include "ngap-path.h"
 #include "nnrf-handler.h"
+#include "access.h"
+#include "n26.h"
 
 int amf_sbi_open(void)
 {
@@ -157,6 +159,9 @@ int amf_ue_sbi_discover_and_send(
 
 static void amf_sbi_xact_ctx_free(void *data)
 {
+    amf_sbi_xact_ctx_t *ctx = data;
+    if (ctx->ordered_sess_id)
+        amf_access_transaction_removed(ctx->ordered_sess_id, ctx->ordered_xact_id);
     ogs_free(data);
 }
 
@@ -232,7 +237,30 @@ int amf_sess_sbi_discover_and_send(
 
     xact->state = state;
 
-    rv = ogs_sbi_discover_and_send(xact);
+    if(state==AMF_N26_NR_RETRIEVE_STATE || state==AMF_N26_NR_CANCEL_STATE) {
+        amf_ue_t *owner=amf_ue_find_by_id(sess->amf_ue_id);amf_sbi_xact_ctx_t *ctx=xact->user_data;
+        if(!owner || !owner->n26_nr_generation){ogs_sbi_xact_remove(xact);return OGS_ERROR;}
+        if(!ctx){ctx=ogs_calloc(1,sizeof(*ctx));xact->user_data=ctx;xact->user_data_free=amf_sbi_xact_ctx_free;}
+        ctx->n26_generation=owner->n26_nr_generation;
+        ctx->n26_deadline=ogs_time_now()+ogs_local_conf()->time.message.sbi.client_wait_duration;
+    }
+    if (build == amf_nsmf_pdusession_build_update_sm_context) {
+        amf_sbi_xact_ctx_t *ctx = xact->user_data;
+        if (!ctx) {
+            ctx = ogs_calloc(1, sizeof(*ctx));
+            xact->user_data = ctx;
+            xact->user_data_free = amf_sbi_xact_ctx_free;
+        }
+        ctx->ordered_sess_id = sess->id;
+        ctx->ordered_xact_id = xact->id;
+        if (ran_ue && (state == AMF_UPDATE_SM_CONTEXT_ACTIVATED ||
+                    state == AMF_UPDATE_SM_CONTEXT_PATH_SWITCH_REQUEST ||
+                    state == AMF_UPDATE_SM_CONTEXT_HANDOVER_NOTIFY))
+            amf_access_own(ran_ue, sess);
+        rv = amf_access_order(sess, xact);
+    } else {
+        rv = ogs_sbi_discover_and_send(xact);
+    }
     if (rv != OGS_OK) {
         ogs_error("amf_sess_sbi_discover_and_send() failed");
         ogs_sbi_xact_remove(xact);
@@ -534,6 +562,217 @@ cleanup:
     return OGS_ERROR;
 }
 
+int amf_sess_sbi_select_smf(ran_ue_t *ran_ue, amf_ue_t *amf_ue, amf_sess_t *sess)
+{
+    int r, i;
+    ogs_sbi_nf_instance_t *v_smf_instance = NULL;
+    ogs_sbi_nf_instance_t *h_smf_instance = NULL;
+    ogs_sbi_discovery_option_t *v_discovery_option = NULL;
+
+    amf_nnssf_nsselection_param_t param;
+
+    OpenAPI_service_name_e service_name = OpenAPI_service_name_NULL;
+    OpenAPI_nf_type_e target_nf_type = OpenAPI_nf_type_NULL;
+    OpenAPI_nf_type_e requester_nf_type = OpenAPI_nf_type_NULL;
+
+    service_name = OpenAPI_service_name_nsmf_pdusession;
+    target_nf_type = ogs_sbi_service_name_to_nf_type(service_name);
+    ogs_assert(target_nf_type);
+    requester_nf_type = NF_INSTANCE_TYPE(
+            ogs_sbi_self()->nf_instance);
+    ogs_assert(requester_nf_type);
+
+    int state = AMF_CREATE_SM_CONTEXT_NO_STATE;
+
+    /********************************************
+     * Visited Discovery Option
+     *******************************************/
+    v_discovery_option = ogs_sbi_discovery_option_new();
+    ogs_assert(v_discovery_option);
+
+    ogs_sbi_discovery_option_add_snssais(
+            v_discovery_option, &sess->s_nssai);
+    ogs_sbi_discovery_option_set_dnn(
+            v_discovery_option, sess->dnn);
+    ogs_sbi_discovery_option_set_tai(
+            v_discovery_option, &amf_ue->nr_tai);
+
+    /********************************************
+     * Parameter for nnssf-nsselection build
+     *******************************************/
+    memset(&param, 0, sizeof(param));
+    param.slice_info_for_pdu_session.presence = true;
+    param.slice_info_for_pdu_session.snssai = &sess->s_nssai;
+
+    if (ogs_sbi_plmn_id_in_vplmn(&amf_ue->home_plmn_id) == true) {
+
+        if (sess->lbo_roaming_allowed == true)
+            param.slice_info_for_pdu_session.roaming_indication =
+                OpenAPI_roaming_indication_LOCAL_BREAKOUT;
+        else
+            param.slice_info_for_pdu_session.roaming_indication =
+                OpenAPI_roaming_indication_HOME_ROUTED_ROAMING;
+
+        param.home_plmn_id = &amf_ue->home_plmn_id;
+
+    } else
+        param.slice_info_for_pdu_session.roaming_indication =
+            OpenAPI_roaming_indication_NON_ROAMING;
+
+    param.tai = &amf_ue->nr_tai;
+
+    /********************************************
+     * Check Visited SMF Instance
+     *******************************************/
+    v_smf_instance = OGS_SBI_GET_NF_INSTANCE(
+            sess->sbi.service_name_array[service_name]);
+    if (!v_smf_instance) {
+        v_smf_instance =
+            ogs_sbi_nf_instance_find_by_discovery_param(
+                    target_nf_type,
+                    requester_nf_type,
+                    v_discovery_option);
+        if (v_smf_instance) {
+            ogs_info("V-SMF Instance [%s](LIST)",
+                    v_smf_instance->id);
+            OGS_SBI_SETUP_NF_INSTANCE(
+                    sess->sbi.service_name_array[service_name],
+                    v_smf_instance);
+        } else
+            ogs_info("No V-SMF Instance");
+    } else
+        ogs_info("V-SMF Instance [%s](SESSION)",
+                v_smf_instance->id);
+
+    if (v_smf_instance) {
+        ogs_info("V-SMF Instance [%s]", v_smf_instance->id);
+        if (param.slice_info_for_pdu_session.roaming_indication ==
+                OpenAPI_roaming_indication_HOME_ROUTED_ROAMING) {
+
+    /********************************************
+     * Check Home SMF Instance
+     *******************************************/
+            /* Home-Routed roaming */
+            ogs_info("Home-Routed Roaming");
+
+            h_smf_instance = OGS_SBI_GET_NF_INSTANCE(
+                    sess->sbi.home_nsmf_pdusession);
+
+            if (!h_smf_instance) {
+                ogs_sbi_discovery_option_t *h_discovery_option =
+                    ogs_sbi_discovery_option_new();
+                ogs_assert(h_discovery_option);
+
+                ogs_sbi_discovery_option_add_snssais(
+                        h_discovery_option, &sess->s_nssai);
+                ogs_sbi_discovery_option_set_dnn(
+                        h_discovery_option, sess->dnn);
+                ogs_sbi_discovery_option_set_tai(
+                        h_discovery_option, &amf_ue->nr_tai);
+
+                ogs_sbi_discovery_option_add_target_plmn_list(
+                        h_discovery_option, &amf_ue->home_plmn_id);
+
+                ogs_assert(ogs_local_conf()->
+                        num_of_serving_plmn_id);
+                for (i = 0; i <
+                        ogs_local_conf()->num_of_serving_plmn_id;
+                        i++) {
+                    ogs_sbi_discovery_option_add_requester_plmn_list(
+                            h_discovery_option,
+                            &ogs_local_conf()->serving_plmn_id[i]);
+                }
+
+                h_smf_instance =
+                    ogs_sbi_nf_instance_find_by_discovery_param(
+                            target_nf_type,
+                            requester_nf_type,
+                            h_discovery_option);
+                if (h_smf_instance) {
+                    ogs_info("H-SMF Instance [%s](LIST)",
+                            h_smf_instance->id);
+                    OGS_SBI_SETUP_NF_INSTANCE(
+                            sess->sbi.home_nsmf_pdusession,
+                            h_smf_instance);
+                } else
+                    ogs_info("No H-SMF Instance");
+
+                ogs_sbi_discovery_option_free(h_discovery_option);
+
+            } else
+                ogs_info("H-SMF Instance [%s](SESSION)",
+                        h_smf_instance->id);
+
+            if (h_smf_instance) {
+                /* Both V-SMF and H-SMF Discovered */
+                ogs_info("H-SMF Instance [%s]", h_smf_instance->id);
+            } else {
+                /* No H-SMF Instance */
+                ogs_info("H-SMF not discovered");
+                state = AMF_SMF_SELECTION_IN_VPLMN_IN_HOME_ROUTED;
+            }
+
+        } else {
+            /* Non-roaming or LBO roaming */
+            ogs_info("V-SMF discovered in "
+                    "Non-Roaming or LBO-Roaming[%d]",
+                    sess->lbo_roaming_allowed);
+        }
+    } else {
+        /* No V-SMF Instance */
+        if (param.slice_info_for_pdu_session.roaming_indication ==
+                OpenAPI_roaming_indication_HOME_ROUTED_ROAMING) {
+            ogs_info("V-SMF not discovered in HOME-ROUTED");
+            state = AMF_SMF_SELECTION_IN_VPLMN_IN_HOME_ROUTED;
+        } else {
+            ogs_info("V-SMF not discovered in NON-ROAMING OR LBO");
+            state =
+                AMF_SMF_SELECTION_IN_VPLMN_IN_NON_ROAMING_OR_LBO;
+        }
+    }
+
+    if (state == AMF_SMF_SELECTION_IN_VPLMN_IN_NON_ROAMING_OR_LBO ||
+            state == AMF_SMF_SELECTION_IN_VPLMN_IN_HOME_ROUTED) {
+        /********************************************
+         * Send nnssf-nsselection (GET)
+         *******************************************/
+        ogs_info("nnssf-nsselection[%d:%d:%p:%p]",
+                state,
+                param.slice_info_for_pdu_session.roaming_indication,
+                v_smf_instance,
+                h_smf_instance);
+        r = amf_sess_sbi_discover_and_send(
+                OpenAPI_service_name_nnssf_nsselection, NULL,
+                amf_nnssf_nsselection_build_get,
+                ran_ue, sess, state, &param);
+        ogs_expect(r == OGS_OK);
+        ogs_assert(r != OGS_ERROR);
+
+        ogs_sbi_discovery_option_free(v_discovery_option);
+
+    } else if (state == AMF_CREATE_SM_CONTEXT_NO_STATE) {
+        /********************************************
+         * Send nsmf-pdusession (CREATE SM CONTEXT)
+         *******************************************/
+        ogs_info("nsmf_pdusession [%d:%p:%p]",
+                param.slice_info_for_pdu_session.roaming_indication,
+                v_smf_instance,
+                h_smf_instance);
+        r = amf_sess_sbi_discover_and_send(
+                OpenAPI_service_name_nsmf_pdusession,
+                v_discovery_option,
+                amf_nsmf_pdusession_build_create_sm_context,
+                ran_ue, sess, state, NULL);
+        ogs_expect(r == OGS_OK);
+        ogs_assert(r != OGS_ERROR);
+
+    } else {
+        ogs_error("Invalid state [%d]", state);
+        ogs_assert_if_reached();
+    }
+    return r;
+}
+
 int amf_sess_sbi_discover_by_nsi(
         ran_ue_t *ran_ue, amf_sess_t *sess,
         OpenAPI_service_name_e service_name,
@@ -599,6 +838,8 @@ void amf_sbi_send_activating_session(
 
     ogs_assert(sess);
 
+    amf_access_prepare(ran_ue, sess);
+
     memset(&param, 0, sizeof(param));
     param.upCnxState = OpenAPI_up_cnx_state_ACTIVATING;
 
@@ -617,6 +858,12 @@ void amf_sbi_send_deactivate_session(
     int r;
 
     ogs_assert(sess);
+
+    if (ran_ue && sess->access_owner && sess->access_owner != ran_ue->id) {
+        ogs_info("[PSI:%u] Ignore release from retired RAN[%u], current owner[%u]",
+                sess->psi, ran_ue->id, sess->access_owner);
+        return;
+    }
 
     memset(&param, 0, sizeof(param));
     param.upCnxState = OpenAPI_up_cnx_state_DEACTIVATED;

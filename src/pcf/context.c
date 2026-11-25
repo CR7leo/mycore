@@ -630,8 +630,8 @@ pcf_sess_t *pcf_sess_add(pcf_ue_sm_t *pcf_ue_sm, uint8_t psi)
     OGS_SBI_FEATURES_SET(sess->policyauthorization_features,
             OGS_SBI_NPCF_POLICYAUTHORIZATION_IMS_SBI);
 
-    sess->sm_policy_id = ogs_msprintf("%d",
-            (int)ogs_pool_index(&pcf_sess_pool, sess));
+    sess->sm_policy_id = ogs_msprintf("sm-%u-%08x-%08x",
+            (unsigned int)ogs_pool_index(&pcf_sess_pool, sess), ogs_random32(), ogs_random32());
     ogs_assert(sess->sm_policy_id);
 
     sess->pcf_ue_sm_id = pcf_ue_sm->id;
@@ -647,6 +647,16 @@ pcf_sess_t *pcf_sess_add(pcf_ue_sm_t *pcf_ue_sm, uint8_t psi)
     ogs_list_add(&pcf_ue_sm->sess_list, sess);
 
     return sess;
+}
+
+void pcf_sess_rotate_policy_id(pcf_sess_t *sess)
+{
+    char *next = ogs_msprintf("sm-%u-%08x-%08x",
+            (unsigned int)ogs_pool_index(&pcf_sess_pool, sess),
+            ogs_random32(), ogs_random32());
+    ogs_assert(next);
+    ogs_free(sess->sm_policy_id);
+    sess->sm_policy_id = next;
 }
 
 void pcf_sess_remove(pcf_sess_t *sess)
@@ -738,18 +748,25 @@ static void clear_ipv6prefix(pcf_sess_t *sess)
 bool pcf_sess_set_ipv4addr(pcf_sess_t *sess, char *ipv4addr_string)
 {
     int rv;
+    uint32_t address;
+    pcf_sess_t *owner;
 
     ogs_assert(sess);
     ogs_assert(ipv4addr_string);
 
-    clear_ipv4addr(sess);
-
-    rv = ogs_ipv4_from_string(&sess->ipv4addr, ipv4addr_string);
+    rv = ogs_ipv4_from_string(&address, ipv4addr_string);
     if (rv != OGS_OK) {
         ogs_error("ogs_ipv4_from_string() failed");
         return false;
     }
 
+    owner = ogs_hash_get(self.ipv4addr_hash, &address, sizeof(address));
+    if (owner && owner != sess) {
+        ogs_error("IPv4 policy binding already belongs to another session");
+        return false;
+    }
+    clear_ipv4addr(sess);
+    sess->ipv4addr = address;
     sess->ipv4addr_string = ogs_strdup(ipv4addr_string);
     if (!sess->ipv4addr_string) {
         ogs_error("ogs_strdup() failed");
@@ -804,8 +821,11 @@ pcf_sess_t *pcf_sess_find(uint32_t index)
 
 pcf_sess_t *pcf_sess_find_by_sm_policy_id(char *sm_policy_id)
 {
-    ogs_assert(sm_policy_id);
-    return pcf_sess_find(atoll(sm_policy_id));
+    unsigned int index;
+    pcf_sess_t *sess;
+    if (!sm_policy_id || sscanf(sm_policy_id, "sm-%u-", &index) != 1) return NULL;
+    sess = pcf_sess_find(index);
+    return sess && !strcmp(sess->sm_policy_id, sm_policy_id) ? sess : NULL;
 }
 
 pcf_sess_t *pcf_sess_find_by_psi(pcf_ue_sm_t *pcf_ue_sm, uint8_t psi)
@@ -930,8 +950,8 @@ pcf_app_t *pcf_app_add(pcf_sess_t *sess)
     ogs_assert(app);
     memset(app, 0, sizeof *app);
 
-    app->app_session_id = ogs_msprintf("%d",
-            (int)ogs_pool_index(&pcf_app_pool, app));
+    app->app_session_id = ogs_msprintf("af-%u-%08x-%08x",
+            (unsigned int)ogs_pool_index(&pcf_app_pool, app), ogs_random32(), ogs_random32());
     ogs_assert(app->app_session_id);
 
     app->sess = sess;
@@ -939,6 +959,39 @@ pcf_app_t *pcf_app_add(pcf_sess_t *sess)
     ogs_list_add(&sess->app_list, app);
 
     return app;
+}
+
+bool pcf_app_snapshot_take(pcf_app_t *app)
+{
+    int i;
+    if (app->policy_snapshot || app->delete_pending) return false;
+    app->policy_snapshot = ogs_calloc(1,sizeof(*app->policy_snapshot));
+    if (!app->policy_snapshot) return false;
+    app->policy_snapshot->count = app->num_of_pcc_rule;
+    for (i=0;i<app->num_of_pcc_rule;i++)
+        OGS_STORE_PCC_RULE(&app->policy_snapshot->rules[i],&app->pcc_rule[i]);
+    return true;
+}
+void pcf_app_snapshot_drop(pcf_app_t *app)
+{
+    int i;
+    if (!app->policy_snapshot) return;
+    for (i=0;i<app->policy_snapshot->count;i++)
+        OGS_PCC_RULE_FREE(&app->policy_snapshot->rules[i]);
+    ogs_free(app->policy_snapshot);
+    app->policy_snapshot = NULL;
+}
+void pcf_app_snapshot_restore(pcf_app_t *app)
+{
+    int i;
+    pcf_policy_snapshot_t *snapshot = app->policy_snapshot;
+    if (!snapshot) return;
+    for (i=0;i<app->num_of_pcc_rule;i++) OGS_PCC_RULE_FREE(&app->pcc_rule[i]);
+    memset(app->pcc_rule,0,sizeof(app->pcc_rule));
+    app->num_of_pcc_rule = snapshot->count;
+    for (i=0;i<snapshot->count;i++) app->pcc_rule[i] = snapshot->rules[i];
+    ogs_free(snapshot);
+    app->policy_snapshot = NULL;
 }
 
 int pcf_app_remove(pcf_app_t *app)
@@ -949,6 +1002,7 @@ int pcf_app_remove(pcf_app_t *app)
     ogs_assert(app->sess);
 
     ogs_list_remove(&app->sess->app_list, app);
+    pcf_app_snapshot_drop(app);
 
     for (i = 0; i < app->num_of_pcc_rule; i++) {
         OGS_PCC_RULE_FREE(&app->pcc_rule[i]);
@@ -956,6 +1010,9 @@ int pcf_app_remove(pcf_app_t *app)
 
     if (app->notif_uri)
         ogs_free(app->notif_uri);
+    if (app->resource_uri) ogs_free(app->resource_uri);
+    if (app->create_fingerprint) cJSON_free(app->create_fingerprint);
+    if (app->create_request) OpenAPI_app_session_context_free(app->create_request);
     if (app->naf.client)
         ogs_sbi_client_remove(app->naf.client);
 
@@ -983,8 +1040,11 @@ pcf_app_t *pcf_app_find(uint32_t index)
 
 pcf_app_t *pcf_app_find_by_app_session_id(char *app_session_id)
 {
-    ogs_assert(app_session_id);
-    return pcf_app_find(atoll(app_session_id));
+    unsigned int index;
+    pcf_app_t *app;
+    if (!app_session_id || sscanf(app_session_id, "af-%u-", &index) != 1) return NULL;
+    app = pcf_app_find(index);
+    return app && !strcmp(app->app_session_id, app_session_id) ? app : NULL;
 }
 
 int pcf_instance_get_load(void)

@@ -19,6 +19,7 @@
 
 #include "context.h"
 #include "n4-build.h"
+#include "n26-s8.h"
 
 ogs_pkbuf_t *smf_n4_build_session_establishment_request(
         uint8_t type, smf_sess_t *sess, ogs_pfcp_xact_t *xact)
@@ -81,6 +82,7 @@ ogs_pkbuf_t *smf_n4_build_session_establishment_request(
 
     ogs_pfcp_pdrbuf_init();
 
+    if(!smf_n26_s8_prepare(sess,NULL)){ogs_free(pfcp_message);return NULL;}
     /* Create PDR */
     i = 0;
     ogs_list_for_each(&sess->pfcp.pdr_list, pdr) {
@@ -403,6 +405,10 @@ ogs_pkbuf_t *smf_n4_build_qos_flow_to_modify_list(
             &sess->qos_flow_to_modify_list, qos_flow, to_modify_node) {
 
         if (modify_flags & OGS_PFCP_MODIFY_REMOVE) {
+            if(qos_flow->n26_s8_pdr) {
+                ogs_pfcp_tlv_remove_pdr_t *extra=&req->remove_pdr[num_of_remove_pdr++];
+                extra->presence=1;extra->pdr_id.presence=1;extra->pdr_id.u16=qos_flow->n26_s8_pdr->id;
+            }
             /* Remove PDR */
             if ((modify_flags & OGS_PFCP_MODIFY_UL_ONLY) == 0 &&
                 qos_flow->dl_pdr) {
@@ -470,6 +476,12 @@ ogs_pkbuf_t *smf_n4_build_qos_flow_to_modify_list(
             }
 
         } else if (modify_flags & OGS_PFCP_MODIFY_CREATE) {
+            if(!smf_n26_s8_prepare(sess,qos_flow)){ogs_pfcp_pdrbuf_clear();ogs_free(pfcp_message);return NULL;}
+            if(qos_flow->n26_s8_pdr) {
+                ogs_pfcp_pdr_t *extra=qos_flow->n26_s8_pdr;
+                ogs_pfcp_build_create_pdr(&req->create_pdr[num_of_create_pdr],num_of_create_pdr,extra);num_of_create_pdr++;
+                ogs_list_add(&xact->pdr_to_create_list,&extra->to_create_node);
+            }
             /* Create PDR */
             if ((modify_flags & OGS_PFCP_MODIFY_UL_ONLY) == 0 &&
                 qos_flow->dl_pdr) {
@@ -652,6 +664,36 @@ ogs_pkbuf_t *smf_n4_build_qos_flow_to_modify_list(
     ogs_free(pfcp_message);
 
     return pkbuf;
+}
+
+ogs_pkbuf_t *smf_n4_build_qos_activation_snapshot(
+        uint8_t type, smf_sess_t *sess,
+        const smf_qos_activation_snapshot_t *snapshot)
+{
+    smf_bearer_t *flows[OGS_MAX_NUM_OF_BEARER];
+    ogs_pfcp_message_t *message;
+    ogs_pkbuf_t *packet;
+    ogs_ip_t remote_dl_ip;
+    unsigned i, count = smf_qos_activation_snapshot_resolve(sess, snapshot, flows);
+    if (!count) return NULL;
+    remote_dl_ip = snapshot->remote_dl_ip;
+    message = ogs_calloc(1, sizeof(*message));
+    if (!message) return NULL;
+    for (i = 0; i < count; i++) {
+        ogs_pfcp_far_t *far = flows[i]->dl_far;
+        far->apply_action = OGS_PFCP_APPLY_ACTION_FORW;
+        ogs_assert(OGS_OK == ogs_pfcp_ip_to_outer_header_creation(
+                    &remote_dl_ip, &far->outer_header_creation,
+                    &far->outer_header_creation_len));
+        far->outer_header_creation.teid = snapshot->remote_dl_teid;
+        ogs_pfcp_build_update_far_activate(
+                &message->pfcp_session_modification_request.update_far[i], i, far);
+        far->smreq_flags.value = 0;
+    }
+    message->h.type = type;
+    packet = ogs_pfcp_build_msg(message);
+    ogs_free(message);
+    return packet;
 }
 
 ogs_pkbuf_t *smf_n4_build_session_deletion_request(

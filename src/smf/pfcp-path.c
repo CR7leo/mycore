@@ -19,6 +19,7 @@
 
 #include "sbi-path.h"
 #include "pfcp-path.h"
+#include "n26-visited.h"
 
 /* Converts PFCP "Usage Report" "Report Trigger" bitmask to Gy "Reporting-Reason" AVP enum value.
  * PFCP: 3GPP TS 29.244 sec 8.2.41
@@ -288,6 +289,7 @@ static void sess_5gc_timeout(ogs_pfcp_xact_t *xact, void *data)
         ogs_error("Session has already been removed [%d]", type);
         return;
     }
+    if(smf_n26_visited_timeout(sess,xact))return;
     smf_ue = smf_ue_find_by_id(sess->smf_ue_id);
     ogs_assert(smf_ue);
 
@@ -334,6 +336,9 @@ static void sess_5gc_timeout(ogs_pfcp_xact_t *xact, void *data)
 
             /* Nothing */
 
+        } else if (trigger == OGS_PFCP_DELETE_TRIGGER_N26_VSMF_ONLY) {
+            if (stream) ogs_sbi_server_send_error(stream,
+                    OGS_SBI_HTTP_STATUS_GATEWAY_TIMEOUT, NULL, strerror, NULL, NULL);
         } else if (trigger == OGS_PFCP_DELETE_TRIGGER_UE_REQUESTED ||
                 trigger == OGS_PFCP_DELETE_TRIGGER_AMF_UPDATE_SM_CONTEXT ||
                 trigger == OGS_PFCP_DELETE_TRIGGER_AMF_RELEASE_SM_CONTEXT) {
@@ -402,6 +407,7 @@ static void qos_flow_5gc_timeout(ogs_pfcp_xact_t *xact, void *data)
     }
     sess = smf_sess_find_by_id(qos_flow->sess_id);
     ogs_assert(sess);
+    if(smf_n26_visited_timeout(sess,xact))return;
     smf_ue = smf_ue_find_by_id(sess->smf_ue_id);
     ogs_assert(smf_ue);
 
@@ -556,6 +562,7 @@ int smf_5gc_pfcp_send_session_establishment_request(
 
     xact->local_seid = sess->smf_n4_seid;
     xact->create_flags = flags;
+    smf_n26_visited_bind_pfcp(sess,xact);
 
     memset(&h, 0, sizeof(ogs_pfcp_header_t));
     h.type = OGS_PFCP_SESSION_ESTABLISHMENT_REQUEST_TYPE;
@@ -674,6 +681,14 @@ int smf_5gc_pfcp_send_qos_flow_list_modification_request(
     xact->local_seid = sess->smf_n4_seid;
     xact->modify_flags = flags | OGS_PFCP_MODIFY_SESSION;
 
+    if (HOME_ROUTED_ROAMING_IN_HSMF(sess) &&
+            (flags & OGS_PFCP_MODIFY_REMOVE) &&
+            !(flags & OGS_PFCP_MODIFY_CREATE)) {
+        smf_bearer_t *flow;
+        ogs_list_for_each_entry(&sess->qos_flow_to_modify_list, flow, to_modify_node)
+            flow->qos_remove_pending = true;
+    }
+
     rv = smf_pfcp_send_modify_list(
             sess, smf_n4_build_qos_flow_to_modify_list, xact, duration);
     ogs_expect(rv == OGS_OK);
@@ -709,15 +724,47 @@ int smf_5gc_pfcp_send_one_qos_flow_modification_request(
 
     xact->local_seid = sess->smf_n4_seid;
     xact->modify_flags = flags;
+    smf_n26_visited_bind_pfcp(sess,xact);
 
     ogs_list_init(&sess->qos_flow_to_modify_list);
     ogs_list_add(&sess->qos_flow_to_modify_list, &qos_flow->to_modify_node);
+
+    if (HOME_ROUTED_ROAMING_IN_HSMF(sess) &&
+            (flags & OGS_PFCP_MODIFY_REMOVE) &&
+            !(flags & OGS_PFCP_MODIFY_CREATE))
+        qos_flow->qos_remove_pending = true;
 
     rv = smf_pfcp_send_modify_list(
             sess, smf_n4_build_qos_flow_to_modify_list, xact, duration);
     ogs_expect(rv == OGS_OK);
 
     return rv;
+}
+
+int smf_5gc_pfcp_send_qos_activation_snapshot(smf_sess_t *sess,
+        const smf_qos_activation_snapshot_t *snapshot)
+{
+    smf_bearer_t *flows[OGS_MAX_NUM_OF_BEARER];
+    ogs_pfcp_xact_t *xact;
+    ogs_pfcp_header_t h = {0};
+    ogs_pkbuf_t *packet;
+    int rv;
+    if (!smf_qos_activation_snapshot_resolve(sess, snapshot, flows)) return OGS_DONE;
+    packet = smf_n4_build_qos_activation_snapshot(
+            OGS_PFCP_SESSION_MODIFICATION_REQUEST_TYPE, sess, snapshot);
+    if (!packet) return OGS_ERROR;
+    xact = ogs_pfcp_xact_local_create(sess->pfcp_node,
+            sess_5gc_timeout, OGS_UINT_TO_POINTER(sess->id));
+    if (!xact) { ogs_pkbuf_free(packet); return OGS_ERROR; }
+    xact->local_seid = sess->smf_n4_seid;
+    xact->modify_flags = OGS_PFCP_MODIFY_SESSION |
+        OGS_PFCP_MODIFY_HOME_ROUTED_ROAMING | OGS_PFCP_MODIFY_DL_ONLY |
+        OGS_PFCP_MODIFY_ACTIVATE;
+    h.type = OGS_PFCP_SESSION_MODIFICATION_REQUEST_TYPE;
+    h.seid = sess->upf_n4_seid;
+    rv = ogs_pfcp_xact_update_tx(xact, &h, packet);
+    if (rv != OGS_OK) { ogs_pfcp_xact_delete(xact); return rv; }
+    return ogs_pfcp_xact_commit(xact);
 }
 
 int smf_5gc_pfcp_send_session_deletion_request(
@@ -746,6 +793,7 @@ int smf_5gc_pfcp_send_session_deletion_request(
 
     xact->delete_trigger = trigger;
     xact->local_seid = sess->smf_n4_seid;
+    smf_n26_visited_bind_pfcp(sess,xact);
 
     memset(&h, 0, sizeof(ogs_pfcp_header_t));
     h.type = OGS_PFCP_SESSION_DELETION_REQUEST_TYPE;

@@ -1,0 +1,7 @@
+logger:
+  level: fatal
+global:
+  max:
+    ue: 8
+    peer: 8
+mme: {}

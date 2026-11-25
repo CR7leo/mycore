@@ -34,9 +34,10 @@ void testgmm_recv(test_ue_t *test_ue, ogs_pkbuf_t *pkbuf)
     switch (message.gmm.h.message_type) {
     case OGS_NAS_5GS_REGISTRATION_ACCEPT:
         testgmm_handle_registration_accept(test_ue,
-                &message.gmm.registration_request);
+                &message.gmm.registration_accept);
         break;
     case OGS_NAS_5GS_REGISTRATION_REJECT:
+    case OGS_NAS_5GS_DEREGISTRATION_ACCEPT_FROM_UE:
         break;
     case OGS_NAS_5GS_SERVICE_ACCEPT:
         testgmm_handle_service_accept(test_ue, &message.gmm.service_accept);
@@ -95,6 +96,9 @@ void testgsm_recv(test_sess_t *sess, ogs_pkbuf_t *pkbuf)
                 &message.gsm.pdu_session_establishment_accept);
         break;
     case OGS_NAS_5GS_PDU_SESSION_ESTABLISHMENT_REJECT:
+        break;
+    case OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REJECT:
+        test_ue->gsm_cause = message.gsm.pdu_session_modification_reject.gsm_cause;
         break;
     case OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND:
         testgsm_handle_pdu_session_modification_command(sess,
@@ -194,6 +198,7 @@ void testesm_recv(test_ue_t *test_ue, ogs_pkbuf_t *pkbuf)
     ogs_assert(rv == OGS_OK);
 
     test_ue->esm_message_type = message.esm.h.message_type;
+    test_ue->esm_bearer_identity = message.esm.h.eps_bearer_identity;
     switch (message.esm.h.message_type) {
     case OGS_NAS_EPS_ESM_INFORMATION_REQUEST:
         testesm_handle_esm_information_request(test_ue, &message);

@@ -144,7 +144,21 @@ ogs_thread_t *test_child_create(const char *name, int index, const char *const a
     ogs_snprintf(command, sizeof command, "%s%s%s%sd",
             MESON_BUILD_ROOT OGS_DIR_SEPARATOR_S "src" OGS_DIR_SEPARATOR_S,
             name, OGS_DIR_SEPARATOR_S "open5gs-", name);
+    /* An explicitly selected installed runtime supports candidate/baseline
+     * comparison without replacing binaries in the build tree. */
+    if (getenv("OPEN5GS_TEST_RUNTIME_PREFIX"))
+        ogs_snprintf(command, sizeof command, "%s/bin/open5gs-%sd",
+                getenv("OPEN5GS_TEST_RUNTIME_PREFIX"), name);
     commandLine[0] = command;
+    if (getenv("OPEN5GS_TEST_RUNTIME_PREFIX")) {
+        int j;
+        /* Meson supplies build-tree libraries to the harness. Installed
+         * baseline NFs must load their own ABI-compatible RUNPATH libraries. */
+        for (j = i; j >= 0; j--) commandLine[j + 3] = commandLine[j];
+        commandLine[0] = "/usr/bin/env";
+        commandLine[1] = "-u";
+        commandLine[2] = "LD_LIBRARY_PATH";
+    }
 
     thread_data.commandLine = commandLine;
     thread_data.nf_name = name;

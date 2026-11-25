@@ -9,6 +9,10 @@ global:
 #    peer: 64
 
 mme:
+# Optional idle N26 endpoint; use an address distinct from the S11 listener.
+#  n26:
+#    server: {address: 127.0.0.21, port: 2123}
+#    peer: {address: 127.0.0.22, port: 2123}
   freeDiameter: @sysconfdir@/freeDiameter/mme.conf
   s1ap:
     server:

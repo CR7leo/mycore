@@ -63,6 +63,7 @@ typedef enum {
     SMF_EVT_5GSM_TIMER,
 
     SMF_EVT_SESSION_RELEASE,
+    SMF_EVT_N26_OPERATION_TIMER,
 
     SMF_EVT_TOP,
 
@@ -79,6 +80,8 @@ typedef struct smf_event_s {
     ogs_pfcp_node_t *pfcp_node;
     ogs_pool_id_t pfcp_xact_id;
     ogs_pfcp_message_t *pfcp_message;
+    uint64_t n26_operation_generation;
+    const struct smf_qos_activation_snapshot_s *qos_activation_snapshot;
 
     union {
         ogs_gtp1_message_t *gtp1_message;

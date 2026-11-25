@@ -27,6 +27,7 @@
 #include "s1ap-handler.h"
 #include "mme-sm.h"
 #include "mme-gtp-path.h"
+#include "n26-target.h"
 
 #define MAX_CELL_PER_ENB            8
 
@@ -81,6 +82,7 @@ void mme_context_init(void)
     /* Initialize MME context */
     memset(&self, 0, sizeof(mme_context_t));
     self.diam_config = &g_diam_conf;
+    mme_n26_target_init();
 
     ogs_log_install_domain(&__ogs_sctp_domain, "sctp", ogs_core()->log.level);
     ogs_log_install_domain(&__ogs_s1ap_domain, "s1ap", ogs_core()->log.level);
@@ -152,6 +154,7 @@ void mme_context_init(void)
 void mme_context_final(void)
 {
     ogs_assert(context_initialized == 1);
+    mme_n26_target_final();
 
     mme_enb_remove_all();
     mme_ue_remove_all();
@@ -2015,6 +2018,9 @@ int mme_context_parse_config(void)
                         } else
                             ogs_warn("unknown key `%s`", security_key);
                     }
+                } else if(!strcmp(mme_key,"n26_connected_target")) {
+                    const char *value=ogs_yaml_iter_value(&mme_iter);
+                    self.n26_connected_target=value && !strcmp(value,"true");
                 } else if (!strcmp(mme_key, "network_name")) {
                     ogs_yaml_iter_t network_name_iter;
                     ogs_yaml_iter_recurse(&mme_iter, &network_name_iter);
@@ -2653,6 +2659,8 @@ int mme_context_parse_config(void)
                         } else
                             ogs_warn("unknown key `%s`", emerg_key);
                     }
+                } else if (!strcmp(mme_key, "n26")) {
+                    /* Parsed by ogs_n26_open(). */
                 } else
                     ogs_warn("unknown key `%s`", mme_key);
             }
@@ -3363,6 +3371,7 @@ enb_ue_t *enb_ue_find(uint32_t index)
 
 enb_ue_t *enb_ue_find_by_mme_ue_s1ap_id(uint32_t mme_ue_s1ap_id)
 {
+    if(mme_ue_s1ap_id&UINT32_C(0x80000000))return mme_n26_target_find_s1(mme_ue_s1ap_id);
     return enb_ue_find(mme_ue_s1ap_id);
 }
 
@@ -3768,6 +3777,8 @@ void mme_ue_remove(mme_ue_t *mme_ue)
 {
     sgw_ue_t *sgw_ue = NULL;
     ogs_assert(mme_ue);
+    if(!mme_n26_target_removable(mme_ue))return;
+    mme_n26_target_coordinator_free(mme_ue);
 
     ogs_list_remove(&self.mme_ue_list, mme_ue);
 
@@ -3796,6 +3807,7 @@ void mme_ue_remove(mme_ue_t *mme_ue)
     }
 
     /* Clear the saved PDN Connectivity Request */
+    if (mme_ue->n26_context) ogs_pkbuf_free(mme_ue->n26_context);
     OGS_NAS_CLEAR_DATA(&mme_ue->pdn_connectivity_request);
 
     /* Clear Service Indicator */
@@ -5248,6 +5260,13 @@ uint8_t mme_ebi_alloc(mme_ue_t *mme_ue)
             MIN_EPS_BEARER_ID, MAX_EPS_BEARER_ID);
 
     return INVALID_EPS_BEARER_ID; /* no available EBI */
+}
+
+bool mme_n26_target_local_capacity(unsigned pdns,unsigned bearers,bool existing_ue)
+{
+    if(!pdns || pdns>2 || !bearers || bearers>11 ||
+        ogs_pool_avail(&mme_sess_pool)<pdns || ogs_pool_avail(&mme_bearer_pool)<bearers)return false;
+    return existing_ue || (ogs_pool_avail(&mme_ue_pool)>0 && ogs_pool_avail(&enb_ue_pool)>0 && ogs_pool_avail(&sgw_ue_pool)>0);
 }
 
 int mme_ebi_free(mme_ue_t *mme_ue, int ebi)

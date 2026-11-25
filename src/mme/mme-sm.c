@@ -34,6 +34,8 @@
 #include "mme-fd-path.h"
 #include "mme-s6a-handler.h"
 #include "mme-path.h"
+#include "n26.h"
+#include "n26-target.h"
 
 void mme_state_initial(ogs_fsm_t *s, mme_event_t *e)
 {
@@ -234,6 +236,9 @@ void mme_state_operational(ogs_fsm_t *s, mme_event_t *e)
             ogs_timer_delete(e->timer);
             break;
         case MME_TIMER_S1_HOLDING:
+            if(enb_ue->ue_ctx_rel_action==S1AP_UE_CTX_REL_N26_SOURCE_COMPLETE) {
+                mme_n26_source_s1_timeout(enb_ue);break;
+            }
             ogs_warn("Implicit S1 release");
             ogs_warn("    ENB_UE_S1AP_ID[%d] MME_UE_S1AP_ID[%d]",
                   enb_ue->enb_ue_s1ap_id, enb_ue->mme_ue_s1ap_id);
@@ -639,6 +644,7 @@ void mme_state_operational(ogs_fsm_t *s, mme_event_t *e)
         case OGS_DIAM_S6A_CMD_CODE_UPDATE_LOCATION:
             ogs_debug("OGS_DIAM_S6A_CMD_CODE_UPDATE_LOCATION");
             emm_cause = mme_s6a_handle_ula(mme_ue, s6a_message);
+            if(mme_ue->n26_target){mme_n26_target_subscribed(mme_ue,s6a_message,emm_cause);break;}
             if (emm_cause != OGS_NAS_EMM_CAUSE_REQUEST_ACCEPTED) {
                 if (mme_ue->nas_eps.type == MME_EPS_TYPE_ATTACH_REQUEST) {
                     ogs_info("[%s] Attach reject [OGS_NAS_EMM_CAUSE:%d]",
@@ -669,6 +675,7 @@ void mme_state_operational(ogs_fsm_t *s, mme_event_t *e)
             break;
         case OGS_DIAM_S6A_CMD_CODE_PURGE_UE:
             ogs_debug("OGS_DIAM_S6A_CMD_CODE_PURGE_UE");
+            if(mme_ue->n26_target){mme_n26_target_purged(mme_ue,s6a_message);break;}
             mme_s6a_handle_pua(mme_ue, s6a_message);
             break;
         case OGS_DIAM_S6A_CMD_CODE_CANCEL_LOCATION:

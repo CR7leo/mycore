@@ -49,11 +49,16 @@ int pcf_sess_sbi_discover_and_send(
 bool pcf_sbi_send_am_policy_control_notify(pcf_ue_am_t *pcf_ue_am);
 bool pcf_sbi_send_smpolicycontrol_create_response(
         pcf_sess_t *sess, ogs_sbi_stream_t *stream);
+bool pcf_sbi_send_smpolicycontrol_update_response(
+        pcf_sess_t *sess, ogs_sbi_stream_t *stream);
 bool pcf_sbi_send_smpolicycontrol_update_notify(
         pcf_sess_t *sess, OpenAPI_sm_policy_decision_t *SmPolicyDecision);
+void pcf_sbi_recover_smpolicy(pcf_sess_t *sess, ogs_sbi_stream_t *stream,
+        OpenAPI_sm_policy_context_data_t *context);
 bool pcf_sbi_send_smpolicycontrol_delete_notify(
         pcf_sess_t *sess, pcf_app_t *app_session,
-        OpenAPI_sm_policy_decision_t *SmPolicyDecision);
+        OpenAPI_sm_policy_decision_t *SmPolicyDecision,
+        ogs_sbi_stream_t *stream);
 
 bool pcf_sbi_send_policyauthorization_terminate_notify(pcf_app_t *app);
 

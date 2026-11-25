@@ -1,0 +1,112 @@
+diff --git a/extensions/meson.build b/extensions/meson.build
+index 68ddb1c..abc867a 100644
+--- a/extensions/meson.build
++++ b/extensions/meson.build
+@@ -39,3 +39,4 @@ subdir('dict_dcca_3gpp')
+ subdir('acl_wl')
+ subdir('rt_redirect')
+ subdir('rt_default')
++subdir('test_app')
+diff --git a/libfdcore/cnxctx.c b/libfdcore/cnxctx.c
+index dab6812..8529484 100644
+--- a/libfdcore/cnxctx.c
++++ b/libfdcore/cnxctx.c
+@@ -266,8 +266,21 @@ struct cnxctx * fd_cnx_serv_accept(struct cnxctx * serv)
+ #ifndef DISABLE_SCTP
+ 	/* SCTP-specific handlings */
+ 	if (cli->cc_proto == IPPROTO_SCTP) {
++		int status_error;
+ 		/* Retrieve the number of streams */
+-		CHECK_FCT_DO( fd_sctp_get_str_info( cli->cc_socket, &cli->cc_sctp_para.str_in, &cli->cc_sctp_para.str_out, NULL ), {fd_cnx_destroy(cli); return NULL;} );
++		status_error = fd_sctp_get_str_info( cli->cc_socket, &cli->cc_sctp_para.str_in, &cli->cc_sctp_para.str_out, NULL );
++		if (status_error) {
++			/* The accepted association may have disappeared before its
++			 * status is read. Reject this connection, never accept missing
++			 * metadata or tear down the shared Diameter listener for it.
++			 * Keep ABI/unsupported-option and other hard errors fatal. */
++			int aborted = status_error == EINVAL || status_error == ENOTCONN ||
++				status_error == ECONNRESET || status_error == ECONNABORTED;
++			LOG_N("Discarding accepted SCTP connection with unavailable status [%d]", status_error);
++			fd_cnx_destroy(cli);
++			errno = aborted ? ECONNABORTED : status_error;
++			return NULL;
++		}
+ 		if (cli->cc_sctp_para.str_out < cli->cc_sctp_para.str_in)
+ 			cli->cc_sctp_para.pairs = cli->cc_sctp_para.str_out;
+ 		else
+diff --git a/libfdcore/server.c b/libfdcore/server.c
+index 85a8568..095bcce 100644
+--- a/libfdcore/server.c
++++ b/libfdcore/server.c
+@@ -289,7 +289,18 @@ static void * serv_th(void * arg)
+ 		struct cnxctx * conn = NULL;
+ 		
+ 		/* Wait for a new client or cancel */
+-		CHECK_MALLOC_DO( conn = fd_cnx_serv_accept(s->conn), break );
++		conn = fd_cnx_serv_accept(s->conn);
++		if (!conn) {
++			/* A failed incoming association is not a failed listener.
++			 * accept() remains blocking, so a retry does not spin on a
++			 * discarded peer. Invalid listeners and hard errors still stop. */
++			if (errno == ECONNABORTED || errno == ECONNRESET ||
++			    errno == EINTR || errno == EAGAIN) {
++				LOG_D("Incoming connection aborted; keeping Diameter listener active");
++				continue;
++			}
++			break;
++		}
+ 		
+ 		/* Store this connection in the fifo for processing by the worker pool. Will block when the fifo is full */
+ 		pthread_cleanup_push((void *)fd_cnx_destroy, conn);
+diff --git a/meson.build b/meson.build
+index 2ca4837..8485387 100644
+--- a/meson.build
++++ b/meson.build
+@@ -68,3 +68,4 @@ subdir('include/freeDiameter')
+ subdir('libfdproto')
+ subdir('libfdcore')
+ subdir('extensions')
++subdir('freeDiameterd')
+diff --git a/extensions/test_app/meson.build b/extensions/test_app/meson.build
+new file mode 100644
+--- /dev/null
++++ b/extensions/test_app/meson.build
+@@ -0,0 +1,26 @@
++# Copyright (C) 2026 by OpenAI
++
++lgen = generator(flex,
++    output : 'lex.@BASENAME@.c',
++    arguments : ['-p', '-Cem', '-Pta_conf', '-o', '@OUTPUT@', '@INPUT@'])
++lfiles = lgen.process('ta_conf.l')
++
++pgen = generator(bison,
++    output : ['@BASENAME@.tab.c', '@BASENAME@.tab.h'],
++    arguments : ['-p', 'ta_conf', '-d',
++                 '@INPUT@', '--defines=@OUTPUT1@', '--output=@OUTPUT0@'])
++pfiles = pgen.process('ta_conf.y')
++
++shared_module('test_app',
++    sources : [lfiles, pfiles, files(
++        'test_app.c',
++        'ta_dict.c',
++        'ta_cli.c',
++        'ta_bench.c',
++        'ta_serv.c')],
++    include_directories : [freeDiameter_includes,
++                           include_directories('.')],
++    dependencies : libfdcore_dep,
++    name_prefix : '',
++    name_suffix : 'fdx',
++    install : false)
+diff --git a/freeDiameterd/meson.build b/freeDiameterd/meson.build
+new file mode 100644
+--- /dev/null
++++ b/freeDiameterd/meson.build
+@@ -0,0 +1,7 @@
++# Copyright (C) 2026 by OpenAI
++
++executable('freeDiameterd',
++    'main.c',
++    include_directories : freeDiameter_includes,
++    dependencies : libfdcore_dep,
++    install : false)

@@ -18,6 +18,8 @@
  */
 
 #include "mme-event.h"
+#include "n26.h"
+#include "n26-target.h"
 #include "mme-sm.h"
 #include "mme-context.h"
 #include "mme-timer.h"
@@ -189,13 +191,22 @@ static void mme_s11_create_session_fail(
         ogs_error("[%s] CreateSessionResponse failure [Cause:%d]",
                 mme_ue->imsi_bcd, fail_cause);
 
+    if (create_action == OGS_GTP_CREATE_IN_N26_TAU) {
+        /* A failed member cannot subsequently complete the UE result. The
+         * SMF still owns any UNKNOWN resources; S1 removal is not proof of
+         * their cleanup or a reason to return a successful TAU. */
+        mme_ue->n26_pending = false;
+        mme_ue->n26_pending_sessions = 0;
+    }
+
     if (create_action == OGS_GTP_CREATE_IN_ATTACH_REQUEST) {
         r = nas_eps_send_attach_reject(enb_ue, mme_ue,
                 OGS_NAS_EMM_CAUSE_NETWORK_FAILURE,
                 OGS_NAS_ESM_CAUSE_NETWORK_FAILURE);
         ogs_expect(r == OGS_OK);
         ogs_assert(r != OGS_ERROR);
-    } else if (create_action == OGS_GTP_CREATE_IN_TRACKING_AREA_UPDATE) {
+    } else if (create_action == OGS_GTP_CREATE_IN_TRACKING_AREA_UPDATE ||
+            create_action == OGS_GTP_CREATE_IN_N26_TAU) {
         r = nas_eps_send_tau_reject(enb_ue, mme_ue,
                 OGS_NAS_EMM_CAUSE_NETWORK_FAILURE);
         ogs_expect(r == OGS_OK);
@@ -216,6 +227,7 @@ void mme_s11_handle_create_session_response(
     uint8_t fail_cause = OGS_GTP2_CAUSE_REQUEST_REJECTED_REASON_NOT_SPECIFIED;
     uint8_t session_cause = OGS_GTP2_CAUSE_UNDEFINED_VALUE;
     uint8_t bearer_cause = OGS_GTP2_CAUSE_UNDEFINED_VALUE;
+    ogs_pool_id_t target_create_xact=OGS_INVALID_POOL_ID;
     ogs_gtp2_f_teid_t *sgw_s11_teid = NULL;
     ogs_gtp2_f_teid_t *pgw_s5c_teid = NULL;
     ogs_gtp2_f_teid_t *sgw_s1u_teid = NULL;
@@ -242,6 +254,7 @@ void mme_s11_handle_create_session_response(
      ********************/
     ogs_assert(xact);
     create_action = xact->create_action;
+    target_create_xact=xact->id;
 
     sess = mme_sess_find_by_id(OGS_POINTER_TO_UINT(xact->data));
     if (sess)
@@ -257,6 +270,10 @@ void mme_s11_handle_create_session_response(
     if (!sess) {
         ogs_error("Session Context has already been removed");
         return;
+    }
+
+    if(create_action==OGS_GTP_CREATE_N26_CONNECTED_TARGET) {
+        mme_n26_target_created(sess,target_create_xact,rsp,mme_ue_from_teid==mme_ue);return;
     }
 
     if (!enb_ue) {
@@ -317,6 +334,15 @@ void mme_s11_handle_create_session_response(
         goto fail;
     }
 
+    if (session_cause != OGS_GTP2_CAUSE_REQUEST_ACCEPTED &&
+            session_cause != OGS_GTP2_CAUSE_REQUEST_ACCEPTED_PARTIALLY &&
+            session_cause != OGS_GTP2_CAUSE_NEW_PDN_TYPE_DUE_TO_NETWORK_PREFERENCE &&
+            session_cause != OGS_GTP2_CAUSE_NEW_PDN_TYPE_DUE_TO_SINGLE_ADDRESS_BEARER_ONLY) {
+        fail_cause = session_cause;
+        fail_reason = "Peer rejected session establishment";
+        goto fail;
+    }
+
     /*****************************************
      * Check Mandatory/Conditional IE Missing
      *****************************************/
@@ -334,6 +360,14 @@ void mme_s11_handle_create_session_response(
         break;
     case OGS_GTP_CREATE_IN_TRACKING_AREA_UPDATE:
         /* 2G->4G mobility: PAA/S5C TEID may already exist from SGSN */
+        break;
+    case OGS_GTP_CREATE_IN_N26_TAU:
+        /* The original PGW and PAA came from the authenticated N26 context. */
+        if (!sess->pgw_s5c_teid || !sess->pgw_s5c_ip.ipv4 || !sess->paa.addr) {
+            fail_cause = OGS_GTP2_CAUSE_CONTEXT_NOT_FOUND;
+            fail_reason = "Missing retained N26 PDN anchor";
+            goto fail;
+        }
         break;
     default:
         if (rsp->pgw_s5_s8_s2a_s2b_f_teid_for_pmip_based_interface_or_for_gtp_based_control_plane_interface.presence == 0) {
@@ -579,6 +613,18 @@ void mme_s11_handle_create_session_response(
             }
         }
 
+    } else if (create_action == OGS_GTP_CREATE_IN_N26_TAU) {
+        /* The PGW path was already updated before this response. Subsequent
+         * S1 activation must not repeat handover forwarding for all PDNs. */
+        sess->ue_request_type.value = OGS_NAS_EPS_REQUEST_TYPE_INITIAL;
+        if (mme_ue->n26_pending_sessions && --mme_ue->n26_pending_sessions) {
+            mme_sess_t *next = mme_sess_next(sess);
+            if (next) mme_gtp_send_create_session_request(enb_ue, next, OGS_GTP_CREATE_IN_N26_TAU);
+        } else {
+            if (mme_n26_complete(mme_ue) != OGS_OK) return;
+            r = nas_eps_send_tau_accept(mme_ue, S1AP_ProcedureCode_id_InitialContextSetup);
+            ogs_expect(r == OGS_OK);
+        }
     } else if (create_action == OGS_GTP_CREATE_IN_TRACKING_AREA_UPDATE) {
         /* 3GPP TS 23.401 D.3.6 "Gn/Gp SGSN to MME Tracking Area Update" step 13, 14: */
         mme_s6a_send_ulr(enb_ue, mme_ue, OGS_DIAM_S6A_ULR_SINGLE_REGISTRATION_IND);
@@ -621,6 +667,7 @@ void mme_s11_handle_modify_bearer_response(
     uint8_t cause_value = OGS_GTP2_CAUSE_UNDEFINED_VALUE;
     uint8_t session_cause = OGS_GTP2_CAUSE_UNDEFINED_VALUE;
     int modify_action = 0;
+    ogs_pool_id_t target_modify_id=xact->id;
 
     mme_ue_t *mme_ue = NULL;
     enb_ue_t *enb_ue = NULL;
@@ -648,6 +695,9 @@ void mme_s11_handle_modify_bearer_response(
     if (!mme_ue) {
         ogs_error("MME-UE Context has already been removed");
         return;
+    }
+    if(modify_action==OGS_GTP_MODIFY_N26_TARGET_COMMIT) {
+        mme_n26_target_modified(mme_ue,target_modify_id,rsp,mme_ue_from_teid==mme_ue);return;
     }
     sgw_ue = sgw_ue_find_by_id(mme_ue->sgw_ue_id);
     ogs_assert(sgw_ue);
@@ -742,6 +792,7 @@ void mme_s11_handle_delete_session_response(
         ogs_gtp2_delete_session_response_t *rsp)
 {
     int r, rv;
+    ogs_pool_id_t source_cleanup_xact=OGS_INVALID_POOL_ID;
     uint8_t cause_value = OGS_GTP2_CAUSE_UNDEFINED_VALUE;
     int action = 0;
     sgw_ue_t *source_ue = NULL, *target_ue = NULL;
@@ -757,6 +808,7 @@ void mme_s11_handle_delete_session_response(
      * Check Transaction
      ********************/
     ogs_assert(xact);
+    source_cleanup_xact=xact->id;
     action = xact->delete_action;
     ogs_assert(action);
     sess = mme_sess_find_by_id(OGS_POINTER_TO_UINT(xact->data));
@@ -778,6 +830,17 @@ void mme_s11_handle_delete_session_response(
     if (!mme_ue) {
         ogs_error("MME-UE Context has already been removed");
         return;
+    }
+    if(action==OGS_GTP_DELETE_N26_CONNECTED_SOURCE) {
+        bool accepted=mme_ue_from_teid==mme_ue && rsp->cause.presence && rsp->cause.data &&
+            rsp->cause.len>=sizeof(ogs_gtp2_cause_t) &&
+            ((ogs_gtp2_cause_t *)rsp->cause.data)->value==OGS_GTP2_CAUSE_REQUEST_ACCEPTED;
+        mme_n26_source_delete_response(mme_ue,sess,source_cleanup_xact,accepted);return;
+    }
+    if(action==OGS_GTP_DELETE_N26_TARGET_PREPARATION) {
+        bool accepted=mme_ue_from_teid==mme_ue && rsp->cause.presence && rsp->cause.data && rsp->cause.len>=2 &&
+            ((ogs_gtp2_cause_t *)rsp->cause.data)->value==OGS_GTP2_CAUSE_REQUEST_ACCEPTED;
+        mme_n26_target_deleted(sess,source_cleanup_xact,accepted);return;
     }
     target_ue = sgw_ue_find_by_id(mme_ue->sgw_ue_id);
     ogs_assert(target_ue);
@@ -835,7 +898,11 @@ void mme_s11_handle_delete_session_response(
     ogs_debug("    MME_S11_TEID[%d] SGW_S11_TEID[%d]",
             mme_ue->mme_s11_teid, source_ue->sgw_s11_teid);
 
-    if (action == OGS_GTP_DELETE_NO_ACTION) {
+    if (action == OGS_GTP_DELETE_N26_SOURCE) {
+        MME_SESS_CLEAR(sess);
+        if (!mme_sess_count(mme_ue)) mme_ue_remove(mme_ue);
+        return;
+    } else if (action == OGS_GTP_DELETE_NO_ACTION) {
         /* No Action to be taken after sessions are deleted during
          * MME Initiated detach. S1 will be cleared after receipt
          * of the detach accept from UE */

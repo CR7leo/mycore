@@ -77,6 +77,16 @@ void ogs_kdf_kgnb_and_kn3iwf(const uint8_t *kamf, uint32_t ul_count,
 /* TS33.501 Annex A.10 NH derivation function */
 void ogs_kdf_nh_gnb(const uint8_t *kamf, uint8_t *sync_input, uint8_t *kgnb);
 
+/* TS 33.501 A.14/A.15: N26 mapped security contexts. COUNT is host order. */
+void ogs_kdf_kasme_from_kamf_idle(const uint8_t *kamf,
+        uint32_t ul_count, uint8_t *kasme);
+void ogs_kdf_kasme_from_kamf_handover(const uint8_t *kamf,
+        uint32_t dl_count, uint8_t *kasme);
+void ogs_kdf_kamf_from_kasme_idle(const uint8_t *kasme,
+        uint32_t ul_count, uint8_t *kamf);
+void ogs_kdf_kamf_from_kasme_handover(const uint8_t *kasme,
+        const uint8_t *nh, uint8_t *kamf);
+
 /*
  * TS33.501 Annex C.3.4.1 Profile A
  * TS33.501 Annex C.3.4.2 Profile B

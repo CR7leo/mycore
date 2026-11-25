@@ -471,7 +471,8 @@ int ogs_pfcp_send_end_marker(ogs_pfcp_pdr_t *pdr)
     memset(&header_desc, 0, sizeof(header_desc));
     header_desc.type = OGS_GTPU_MSGTYPE_END_MARKER;
 
-    if (pdr->qer && pdr->qer->qfi) {
+    if (pdr->qer && pdr->qer->qfi &&
+        !(pdr->far->dst_if_type_presence && pdr->far->dst_if_type == OGS_PFCP_3GPP_INTERFACE_TYPE_S5_S8_U)) {
         header_desc.pdu_type =
             OGS_GTP2_EXTENSION_HEADER_PDU_TYPE_DL_PDU_SESSION_INFORMATION;
         header_desc.qos_flow_identifier = pdr->qer->qfi;

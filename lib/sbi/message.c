@@ -141,6 +141,10 @@ void ogs_sbi_message_free(ogs_sbi_message_t *message)
         OpenAPI_sm_context_update_error_free(message->SmContextUpdateError);
     if (message->SmContextReleaseData)
         OpenAPI_sm_context_release_data_free(message->SmContextReleaseData);
+    if (message->SmContextRetrieveData)
+        OpenAPI_sm_context_retrieve_data_free(message->SmContextRetrieveData);
+    if (message->SmContextRetrievedData)
+        OpenAPI_sm_context_retrieved_data_free(message->SmContextRetrievedData);
     if (message->SmContextReleasedData)
         OpenAPI_sm_context_released_data_free(message->SmContextReleasedData);
     if (message->PduSessionCreateData)
@@ -194,6 +198,8 @@ void ogs_sbi_message_free(ogs_sbi_message_t *message)
         OpenAPI_am_policy_data_free(message->AmPolicyData);
     if (message->SmPolicyContextData)
         OpenAPI_sm_policy_context_data_free(message->SmPolicyContextData);
+    if (message->SmPolicyUpdateContextData)
+        OpenAPI_sm_policy_update_context_data_free(message->SmPolicyUpdateContextData);
     if (message->SmPolicyDecision)
         OpenAPI_sm_policy_decision_free(message->SmPolicyDecision);
     if (message->SmPolicyData)
@@ -213,6 +219,8 @@ void ogs_sbi_message_free(ogs_sbi_message_t *message)
         OpenAPI_sm_policy_notification_free(message->SmPolicyNotification);
     if (message->TerminationNotification)
         OpenAPI_termination_notification_free(message->TerminationNotification);
+    if (message->TerminationInfo)
+        OpenAPI_termination_info_free(message->TerminationInfo);
     if (message->DeregistrationData)
         OpenAPI_deregistration_data_free(message->DeregistrationData);
     if (message->SDMSubscription)
@@ -1581,6 +1589,12 @@ static char *build_json(ogs_sbi_message_t *message)
         item = OpenAPI_sm_context_update_error_convertToJSON(
                 message->SmContextUpdateError);
         ogs_assert(item);
+    } else if (message->SmContextRetrieveData) {
+        item = OpenAPI_sm_context_retrieve_data_convertToJSON(message->SmContextRetrieveData);
+        ogs_assert(item);
+    } else if (message->SmContextRetrievedData) {
+        item = OpenAPI_sm_context_retrieved_data_convertToJSON(message->SmContextRetrievedData);
+        ogs_assert(item);
     } else if (message->SmContextReleaseData) {
         item = OpenAPI_sm_context_release_data_convertToJSON(
                 message->SmContextReleaseData);
@@ -1678,6 +1692,9 @@ static char *build_json(ogs_sbi_message_t *message)
         item = OpenAPI_sm_policy_context_data_convertToJSON(
                 message->SmPolicyContextData);
         ogs_assert(item);
+    } else if (message->SmPolicyUpdateContextData) {
+        item = OpenAPI_sm_policy_update_context_data_convertToJSON(
+                message->SmPolicyUpdateContextData);
     } else if (message->SmPolicyDecision) {
         item = OpenAPI_sm_policy_decision_convertToJSON(
                 message->SmPolicyDecision);
@@ -1708,6 +1725,8 @@ static char *build_json(ogs_sbi_message_t *message)
         item = OpenAPI_sm_policy_notification_convertToJSON(
                 message->SmPolicyNotification);
         ogs_assert(item);
+    } else if (message->TerminationInfo) {
+        item = OpenAPI_termination_info_convertToJSON(message->TerminationInfo);
     } else if (message->TerminationNotification) {
         item = OpenAPI_termination_notification_convertToJSON(
                 message->TerminationNotification);
@@ -2461,6 +2480,16 @@ static int parse_json(ogs_sbi_message_t *message,
                         }
                     }
                     break;
+
+                CASE(OGS_SBI_RESOURCE_NAME_RETRIEVE)
+                    if (message->res_status == 0) {
+                        message->SmContextRetrieveData = OpenAPI_sm_context_retrieve_data_parseFromJSON(item);
+                        if (!message->SmContextRetrieveData) rv = OGS_ERROR;
+                    } else if (message->res_status == OGS_SBI_HTTP_STATUS_OK) {
+                        message->SmContextRetrievedData = OpenAPI_sm_context_retrieved_data_parseFromJSON(item);
+                        if (!message->SmContextRetrievedData) rv = OGS_ERROR;
+                    }
+                    break;
                 DEFAULT
                     if (message->res_status == 0) {
                         message->SmContextCreateData =
@@ -2782,6 +2811,19 @@ static int parse_json(ogs_sbi_message_t *message,
                     }
                 } else {
                     SWITCH(message->h.resource.component[2])
+                    CASE(OGS_SBI_RESOURCE_NAME_UPDATE)
+                        if (message->res_status == 0) {
+                            message->SmPolicyUpdateContextData =
+                                OpenAPI_sm_policy_update_context_data_parseFromJSON(item);
+                            if (!message->SmPolicyUpdateContextData)
+                                rv = OGS_ERROR;
+                        } else if (message->res_status == OGS_SBI_HTTP_STATUS_OK) {
+                            message->SmPolicyDecision =
+                                OpenAPI_sm_policy_decision_parseFromJSON(item);
+                            if (!message->SmPolicyDecision)
+                                rv = OGS_ERROR;
+                        }
+                        break;
                     CASE(OGS_SBI_RESOURCE_NAME_DELETE)
                         if (message->res_status == 0) {
                             message->SmPolicyDeleteData =

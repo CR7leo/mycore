@@ -500,6 +500,7 @@ int16_t ogs_gtp2_build_uli(ogs_tlv_octet_t *octet,
 #define OGS_GTP2_F_TEID_S2A_PGW_GTP_U                            37
 #define OGS_GTP2_F_TEID_S11_MME_GTP_U                            38
 #define OGS_GTP2_F_TEID_S11_SGW_GTP_U                            39
+#define OGS_GTP2_F_TEID_N26_AMF_GTP_C                            40
 
 #define OGS_GTP2_F_TEID_HDR_LEN          5
 #define OGS_GTP2_F_TEID_IPV4_LEN         OGS_IPV4_LEN+OGS_GTP2_F_TEID_HDR_LEN

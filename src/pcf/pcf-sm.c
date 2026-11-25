@@ -273,8 +273,10 @@ void pcf_state_operational(ogs_fsm_t *s, pcf_event_t *e)
              */
                 ogs_assert(true ==
                     ogs_sbi_server_send_error(stream,
+                    message.h.resource.component[1] ? OGS_SBI_HTTP_STATUS_NOT_FOUND :
                         OGS_SBI_HTTP_STATUS_BAD_REQUEST,
-                        &message, "Not found", message.h.uri, "USER_UNKNOWN"));
+                    &message, "Not found", message.h.uri,
+                    message.h.resource.component[1] ? NULL : "USER_UNKNOWN"));
                 break;
             }
 
@@ -288,6 +290,8 @@ void pcf_state_operational(ogs_fsm_t *s, pcf_event_t *e)
                  * pcf_ue_sm=NULL, remove logging of pcf_ue_sm->supi. */
                 ogs_error("[%s:%d] State machine exception",
                         pcf_ue_sm ? pcf_ue_sm->supi : "Unknown", sess->psi);
+                PCF_SESS_CLEAR(sess);
+            } else if (OGS_FSM_CHECK(&sess->sm, pcf_sm_state_deleted)) {
                 PCF_SESS_CLEAR(sess);
             }
             break;

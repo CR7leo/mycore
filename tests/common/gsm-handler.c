@@ -63,4 +63,32 @@ void testgsm_handle_pdu_session_modification_command(test_sess_t *sess,
 {
     ogs_assert(sess);
     ogs_assert(pdu_session_modification_command);
+    {
+        test_ue_t *ue = sess->test_ue;
+        ue->gsm_mod_presence = pdu_session_modification_command->presencemask;
+        ue->gsm_mod_mapped_len = ue->gsm_mod_qfd_len = 0;
+        if (ue->gsm_mod_presence & OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_MAPPED_EPS_BEARER_CONTEXTS_PRESENT) {
+            ogs_nas_mapped_eps_bearer_contexts_t *mapped = &pdu_session_modification_command->mapped_eps_bearer_contexts;
+            ogs_assert(mapped->length <= sizeof(ue->gsm_mod_mapped));
+            ue->gsm_mod_mapped_len = mapped->length;
+            memcpy(ue->gsm_mod_mapped, mapped->buffer, mapped->length);
+        }
+        if (ue->gsm_mod_presence & OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_AUTHORIZED_QOS_FLOW_DESCRIPTIONS_PRESENT) {
+            ogs_nas_qos_flow_descriptions_t *flows = &pdu_session_modification_command->authorized_qos_flow_descriptions;
+            ogs_assert(flows->length <= sizeof(ue->gsm_mod_qfd));
+            ue->gsm_mod_qfd_len = flows->length;
+            memcpy(ue->gsm_mod_qfd, flows->buffer, flows->length);
+        }
+        ue->gsm_mod_epco_len = 0;
+        ue->gsm_mod_always_on = pdu_session_modification_command->
+            always_on_pdu_session_indication.always_on_pdu_session_indication;
+        if (ue->gsm_mod_presence &
+                OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_EXTENDED_PROTOCOL_CONFIGURATION_OPTIONS_PRESENT) {
+            ogs_nas_extended_protocol_configuration_options_t *epco =
+                &pdu_session_modification_command->extended_protocol_configuration_options;
+            ogs_assert(epco->length <= sizeof(ue->gsm_mod_epco));
+            ue->gsm_mod_epco_len = epco->length;
+            memcpy(ue->gsm_mod_epco, epco->buffer, epco->length);
+        }
+    }
 }

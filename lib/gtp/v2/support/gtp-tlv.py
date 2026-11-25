@@ -100,6 +100,8 @@ def v_token(v):
     v = re.sub(r'[^A-Za-z0-9_]', '_', v)
     v = re.sub(r'_+', '_', v)
     v = re.sub(r'^_|_$', '', v)
+    if v and v[0].isdigit():
+        v = '_' + v
     return v
 
 def v_upper(v):
@@ -126,6 +128,10 @@ def clean_cell_text(text):
 
 def normalize_ie_type(name):
     raw_ie_type = clean_cell_text(name)
+    if raw_ie_type == 'IP-Address':
+        return 'IP Address'
+    if raw_ie_type == 'Timer in seconds':
+        return 'Timer in Seconds'
 
     # Some 29.274 table rows write the long name followed by the short
     # canonical IE name in parentheses, e.g.
@@ -355,8 +361,6 @@ else:
         type = clean_cell_text(cells[0].text)
         if type.isdigit() is False:
             continue
-        if int(type) in range(128, 160):
-            continue
         if int(type) in range(231, 240):
             continue
         if key.find('Reserved') != -1:
@@ -521,11 +525,45 @@ msg_list["Release Access Bearers Response"]["table"] = 87
 msg_list["Modify Access Bearers Request"]["table"] = 91
 msg_list["Modify Access Bearers Response"]["table"] = 94
 
+# TS 29.274, clause 7.3: S10/N26 mobility management messages. Resolve
+# captions as well as indexes because Word revisions renumber tables.
+mobility_types = {
+    "Context Request": 130, "Context Response": 131,
+    "Context Acknowledge": 132, "Forward Relocation Request": 133,
+    "Forward Relocation Response": 134,
+    "Forward Relocation Complete Notification": 135,
+    "Forward Relocation Complete Acknowledge": 136,
+    "Relocation Cancel Request": 139, "Relocation Cancel Response": 140,
+}
+for name, index in {
+    "Forward Relocation Request": 103,
+    "Forward Relocation Response": 111,
+    "Forward Relocation Complete Notification": 113,
+    "Forward Relocation Complete Acknowledge": 114,
+    "Context Request": 115,
+    "Context Response": 116,
+    "Context Acknowledge": 122,
+    "Relocation Cancel Request": 132,
+    "Relocation Cancel Response": 133,
+}.items():
+    # Older caches deliberately omitted the 128..159 message range.
+    # Do not silently generate a codec without N26 when such a cache is used.
+    msg_list.setdefault(name, {"type": str(mobility_types[name])})
+    msg_list[name]["table"] = index
+
+# A legacy cache omits the entire mobility range. Emit the same supported
+# subset for a fresh parse and for that cache, rather than changing headers
+# depending on the cache history.
+for name in list(msg_list):
+    if 128 <= int(msg_list[name]['type']) < 160 and name not in mobility_types:
+        del msg_list[name]
+
 for key in msg_list.keys():
     if "table" in msg_list[key].keys():
         d_info("[" + key + "]")
         cachefile = cachedir + "tlv-msg-" + msg_list[key]["type"] + ".py"
-        if os.path.isfile(cachefile) and os.access(cachefile, os.R_OK):
+        if os.path.isfile(cachefile) and os.access(cachefile, os.R_OK) and \
+                'msg_list[key]["ies"] = ies' in open(cachefile).read():
             exec(open(cachefile).read())
             print("Read from " + cachefile)
         else:
@@ -566,7 +604,7 @@ type_list["Selection Mode"]["size"] = 1                 # Type : 128
 type_list["Node Type"]["size"] = 1                      # Type : 135
 type_list["Node Features"]["size"] = 1                  # Type : 152
 
-f = open(outdir + 'message.h', 'w')
+f = open(outdir + 'message.h', 'w', newline='\n')
 output_header_to_file(f)
 f.write("""#if !defined(OGS_GTP_INSIDE) && !defined(OGS_GTP_COMPILATION)
 #error "This header cannot be included directly."
@@ -696,6 +734,9 @@ for (k, v) in sorted_group_list:
     for ies in group_list[k]["ies"]:
         f.write("    ogs_gtp2_tlv_" + v_lower(ies["ie_type"]) + "_t " + \
                 v_lower(ies["ie_value"]))
+        if k == 'PDN Connection' and ies['ie_type'] == 'Bearer Context':
+            f.write('[OGS_BEARER_PER_UE];\n')
+            continue
         if ies["ie_type"] == "F-TEID":
             if ies["ie_value"] == "S2b-U ePDG F-TEID":
                 f.write("_" + ies["instance"] + ";")
@@ -714,7 +755,10 @@ for (k, v) in sorted_msg_list:
     if "ies" in msg_list[k]:
         f.write("typedef struct ogs_gtp2_" + v_lower(k) + "_s {\n")
         for ies in msg_list[k]["ies"]:
-            if ((k == 'Create Indirect Data Forwarding Tunnel Request' or k == 'Create Indirect Data Forwarding Tunnel Response') and ies["ie_value"] == 'Bearer Contexts') or (k == 'Create Session Request' and ies["ie_value"] == 'Bearer Contexts to be created') or (k == 'Create Session Response' and ies["ie_value"] == 'Bearer Contexts created') or (k == 'Modify Bearer Request' and ies["ie_value"] == 'Bearer Contexts to be modified') or (k == 'Modify Bearer Response' and ies["ie_value"] == 'Bearer Contexts modified'):
+            if ies['ie_type'] == 'PDN Connection':
+                f.write("    ogs_gtp2_tlv_" + v_lower(ies["ie_type"]) + "_t " + \
+                        v_lower(ies["ie_value"]) + "[OGS_MAX_NUM_OF_SESS];\n")
+            elif ((k == 'Create Indirect Data Forwarding Tunnel Request' or k == 'Create Indirect Data Forwarding Tunnel Response') and ies["ie_value"] == 'Bearer Contexts') or (k == 'Create Session Request' and ies["ie_value"] == 'Bearer Contexts to be created') or (k == 'Create Session Response' and ies["ie_value"] == 'Bearer Contexts created') or (k == 'Modify Bearer Request' and ies["ie_value"] == 'Bearer Contexts to be modified') or (k == 'Modify Bearer Response' and ies["ie_value"] == 'Bearer Contexts modified'):
                 f.write("    ogs_gtp2_tlv_" + v_lower(ies["ie_type"]) + "_t " + \
                         v_lower(ies["ie_value"]) + "[OGS_BEARER_PER_UE];\n")
             else:
@@ -743,7 +787,7 @@ ogs_pkbuf_t *ogs_gtp2_build_msg(ogs_gtp2_message_t *gtp2_message);
 """)
 f.close()
 
-f = open(outdir + 'message.c', 'w')
+f = open(outdir + 'message.c', 'w', newline='\n')
 output_header_to_file(f)
 f.write("""#include "ogs-gtp.h"
 
@@ -791,7 +835,9 @@ for (k, v) in sorted_group_list:
         f.write("    sizeof(ogs_gtp2_tlv_%s_t),\n" % v_lower(k))
         f.write("    {\n")
         for ies in group_list[k]["ies"]:
-                f.write("        &ogs_gtp2_tlv_desc_%s_%s,\n" % (v_lower(ies["ie_type"]), v_lower(ies["instance"])))
+                f.write("        &ogs_gtp2_tlv_desc_%s_%s,\n" % (v_lower(ies["ie_type"]), ies["instance"]))
+                if k == 'PDN Connection' and ies['ie_type'] == 'Bearer Context':
+                    f.write("        &ogs_tlv_desc_more8,\n")
         f.write("        NULL,\n")
         f.write("    }\n")
         f.write("};\n\n")
@@ -804,7 +850,9 @@ for (k, v) in sorted_msg_list:
         f.write("    \"%s\",\n" % k)
         f.write("    0, 0, 0, 0, {\n")
         for ies in msg_list[k]["ies"]:
-            f.write("        &ogs_gtp2_tlv_desc_%s_%s,\n" % (v_lower(ies["ie_type"]), v_lower(ies["instance"])))
+            f.write("        &ogs_gtp2_tlv_desc_%s_%s,\n" % (v_lower(ies["ie_type"]), ies["instance"]))
+            if ies['ie_type'] == 'PDN Connection':
+                f.write("        &ogs_tlv_desc_more4,\n")
             if ((k == 'Create Indirect Data Forwarding Tunnel Request' or k == 'Create Indirect Data Forwarding Tunnel Response') and ies["ie_value"] == 'Bearer Contexts') or (k == 'Create Session Request' and ies["ie_value"] == 'Bearer Contexts to be created') or (k == 'Create Session Response' and ies["ie_value"] == 'Bearer Contexts created') or (k == 'Modify Bearer Request' and ies["ie_value"] == 'Bearer Contexts to be modified') or (k == 'Modify Bearer Response' and ies["ie_value"] == 'Bearer Contexts modified'):
                 f.write("        &ogs_tlv_desc_more8,\n")
         f.write("    NULL,\n")
@@ -819,7 +867,10 @@ f.write("""int ogs_gtp2_parse_msg(ogs_gtp2_message_t *gtp2_message, ogs_pkbuf_t 
 
     ogs_assert(gtp2_message);
     ogs_assert(pkbuf);
-    ogs_assert(pkbuf->len);
+
+    /* Do not inspect flags/type in a truncated network datagram. */
+    if (pkbuf->len < OGS_GTPV2C_HEADER_LEN-OGS_GTP2_TEID_LEN)
+        return OGS_ERROR;
 
     h = (ogs_gtp2_header_t *)pkbuf->data;
     ogs_assert(h);
@@ -830,6 +881,9 @@ f.write("""int ogs_gtp2_parse_msg(ogs_gtp2_message_t *gtp2_message, ogs_pkbuf_t 
         size = OGS_GTPV2C_HEADER_LEN;
     else
         size = OGS_GTPV2C_HEADER_LEN-OGS_GTP2_TEID_LEN;
+
+    if (pkbuf->len < size)
+        return OGS_ERROR;
 
     if (ogs_pkbuf_pull(pkbuf, size) == NULL) {
         ogs_error("ogs_pkbuf_pull() failed [len:%d]", pkbuf->len);

@@ -98,8 +98,7 @@ static void fill_qos_level_parameters(
     }
 }
 
-ogs_pkbuf_t *ngap_build_pdu_session_resource_setup_request_transfer(
-        smf_sess_t *sess)
+static ogs_pkbuf_t *build_setup_request_transfer(smf_sess_t *sess, bool eps_mapping)
 {
     smf_bearer_t *qos_flow = NULL;
     ogs_ip_t upf_n3_ip;
@@ -117,6 +116,12 @@ ogs_pkbuf_t *ngap_build_pdu_session_resource_setup_request_transfer(
     NGAP_QosFlowSetupRequestItem_t *QosFlowSetupRequestItem = NULL;
 
     ogs_assert(sess);
+
+    if(eps_mapping) {
+        ogs_list_for_each(&sess->bearer_list,qos_flow)
+            if(qos_flow->ebi<5 || qos_flow->ebi>15 || !qos_flow->qfi || qos_flow->qfi>63)
+                return NULL;
+    }
 
     ogs_debug("PDUSessionResourceSetupRequestTransfer");
     memset(&message, 0, sizeof(NGAP_PDUSessionResourceSetupRequestTransfer_t));
@@ -315,7 +320,7 @@ ogs_pkbuf_t *ngap_build_pdu_session_resource_setup_request_transfer(
     ogs_assert(QosFlowSetupRequestList);
     ie->value.choice.QosFlowSetupRequestList = QosFlowSetupRequestList;
 
-    if (HOME_ROUTED_ROAMING_IN_VSMF(sess)) {
+    if (HOME_ROUTED_ROAMING_IN_VSMF(sess) && !eps_mapping) {
         OpenAPI_list_t *qosFlowsSetupList = NULL;
         OpenAPI_qos_flow_setup_item_t *qosFlowSetupItem = NULL;
         OpenAPI_qos_flow_profile_t *qosFlowProfile = NULL;
@@ -326,8 +331,7 @@ ogs_pkbuf_t *ngap_build_pdu_session_resource_setup_request_transfer(
         qosFlowsSetupList = sess->h_smf_qos_flows_setup_list;
         ogs_assert(qosFlowsSetupList);
 
-        node = qosFlowsSetupList->first;
-        ogs_assert(node);
+        OpenAPI_list_for_each(qosFlowsSetupList, node) {
         qosFlowSetupItem = node->data;
         ogs_assert(qosFlowSetupItem);
 
@@ -363,6 +367,14 @@ ogs_pkbuf_t *ngap_build_pdu_session_resource_setup_request_transfer(
             ogs_assert_if_reached();
         }
 
+        if (qosFlowProfile->gbr_qos_flow_info) {
+            OpenAPI_gbr_qos_flow_information_t *g = qosFlowProfile->gbr_qos_flow_info;
+            if (g->max_fbr_dl) qos.mbr.downlink = ogs_sbi_bitrate_from_string(g->max_fbr_dl);
+            if (g->max_fbr_ul) qos.mbr.uplink = ogs_sbi_bitrate_from_string(g->max_fbr_ul);
+            if (g->gua_fbr_dl) qos.gbr.downlink = ogs_sbi_bitrate_from_string(g->gua_fbr_dl);
+            if (g->gua_fbr_ul) qos.gbr.uplink = ogs_sbi_bitrate_from_string(g->gua_fbr_ul);
+        }
+
         QosFlowSetupRequestItem =
             CALLOC(1, sizeof(struct NGAP_QosFlowSetupRequestItem));
         ogs_assert(QosFlowSetupRequestItem);
@@ -379,7 +391,7 @@ ogs_pkbuf_t *ngap_build_pdu_session_resource_setup_request_transfer(
         fill_qos_level_parameters(
                 QosFlowSetupRequestItem->qosFlowLevelQosParameters,
                 &qos, true);
-
+        }
     } else {
         ogs_list_for_each(&sess->bearer_list, qos_flow) {
             QosFlowSetupRequestItem =
@@ -389,6 +401,10 @@ ogs_pkbuf_t *ngap_build_pdu_session_resource_setup_request_transfer(
                 QosFlowSetupRequestItem);
 
             QosFlowSetupRequestItem->qosFlowIdentifier = qos_flow->qfi;
+            if(eps_mapping) {
+                QosFlowSetupRequestItem->e_RAB_ID=CALLOC(1,sizeof(*QosFlowSetupRequestItem->e_RAB_ID));
+                *QosFlowSetupRequestItem->e_RAB_ID=qos_flow->ebi;
+            }
             QosFlowSetupRequestItem->qosFlowLevelQosParameters =
                 CALLOC(1,
                         sizeof(*QosFlowSetupRequestItem->
@@ -403,6 +419,15 @@ ogs_pkbuf_t *ngap_build_pdu_session_resource_setup_request_transfer(
 
     return ogs_asn_encode(
             &asn_DEF_NGAP_PDUSessionResourceSetupRequestTransfer, &message);
+}
+
+ogs_pkbuf_t *ngap_build_pdu_session_resource_setup_request_transfer(smf_sess_t *sess)
+{
+    return build_setup_request_transfer(sess,false);
+}
+ogs_pkbuf_t *ngap_build_handover_setup_request_transfer(smf_sess_t *sess)
+{
+    return build_setup_request_transfer(sess,true);
 }
 
 ogs_pkbuf_t *ngap_build_pdu_session_resource_modify_request_transfer(

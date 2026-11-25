@@ -1,0 +1,7 @@
+# Offline component pools only. No listening NF, subscriber DB or external peer.
+logger:
+  level: error
+global:
+  max:
+    ue: 8
+    peer: 4

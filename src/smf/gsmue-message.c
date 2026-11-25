@@ -18,9 +18,19 @@
  */
 
 #include "gsmue-message.h"
+#include "gsm-build.h"
+#include "n26.h"
 
 #undef OGS_LOG_DOMAIN
 #define OGS_LOG_DOMAIN __gsm_log_domain
+
+
+/* Modification bodies have no mandatory fields beyond the message type.
+ * Reuse the current release codec so N16 preserves every optional IE. */
+int ogs_nas_5gs_encode_pdu_session_modification_request(ogs_pkbuf_t *, ogs_nas_5gs_message_t *);
+int ogs_nas_5gs_encode_pdu_session_modification_command(ogs_pkbuf_t *, ogs_nas_5gs_message_t *);
+int ogs_nas_5gs_decode_pdu_session_modification_request(ogs_nas_5gs_message_t *, ogs_pkbuf_t *);
+int ogs_nas_5gs_decode_pdu_session_modification_command(ogs_nas_5gs_message_t *, ogs_pkbuf_t *);
 
 static int encode_pdu_session_establishment_request(
         ogs_pkbuf_t *pkbuf, ogs_nas_5gs_message_t *message)
@@ -207,100 +217,6 @@ static int encode_pdu_session_establishment_reject(
     return encoded;
 }
 
-static int encode_pdu_session_modification_request(
-        ogs_pkbuf_t *pkbuf, ogs_nas_5gs_message_t *message)
-{
-    ogs_nas_5gs_pdu_session_modification_request_t
-        *pdu_session_modification_request = NULL;
-    int encoded = 0;
-    int size = 0;
-
-    ogs_assert(message);
-    pdu_session_modification_request =
-        &message->gsm.pdu_session_modification_request;
-
-    if (pdu_session_modification_request->presencemask & OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_MAXIMUM_NUMBER_OF_SUPPORTED_PACKET_FILTERS_PRESENT) {
-        size = ogs_nas_5gs_encode_optional_type(pkbuf, OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_MAXIMUM_NUMBER_OF_SUPPORTED_PACKET_FILTERS_TYPE);
-        ogs_assert(size >= 0);
-        encoded += size;
-
-        size = ogs_nas_5gs_encode_maximum_number_of_supported_packet_filters(pkbuf, &pdu_session_modification_request->maximum_number_of_supported_packet_filters);
-        ogs_assert(size >= 0);
-        encoded += size;
-    }
-
-    if (pdu_session_modification_request->presencemask & OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_INTEGRITY_PROTECTION_MAXIMUM_DATA_RATE_PRESENT) {
-        size = ogs_nas_5gs_encode_optional_type(pkbuf, OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_INTEGRITY_PROTECTION_MAXIMUM_DATA_RATE_TYPE);
-        ogs_assert(size >= 0);
-        encoded += size;
-
-        size = ogs_nas_5gs_encode_integrity_protection_maximum_data_rate(pkbuf, &pdu_session_modification_request->integrity_protection_maximum_data_rate);
-        ogs_assert(size >= 0);
-        encoded += size;
-    }
-
-    if (pdu_session_modification_request->presencemask & OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_EXTENDED_PROTOCOL_CONFIGURATION_OPTIONS_PRESENT) {
-        size = ogs_nas_5gs_encode_optional_type(pkbuf, OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_EXTENDED_PROTOCOL_CONFIGURATION_OPTIONS_TYPE);
-        ogs_assert(size >= 0);
-        encoded += size;
-
-        size = ogs_nas_5gs_encode_extended_protocol_configuration_options(pkbuf, &pdu_session_modification_request->extended_protocol_configuration_options);
-        ogs_assert(size >= 0);
-        encoded += size;
-    }
-
-    if (pdu_session_modification_request->presencemask & OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_REQUESTED_QOS_RULES_PRESENT) {
-        size = ogs_nas_5gs_encode_optional_type(pkbuf, OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_REQUESTED_QOS_RULES_TYPE);
-        ogs_assert(size >= 0);
-        encoded += size;
-
-        size = ogs_nas_5gs_encode_qos_rules(pkbuf, &pdu_session_modification_request->requested_qos_rules);
-        ogs_assert(size >= 0);
-        encoded += size;
-    }
-
-    if (pdu_session_modification_request->presencemask & OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_REQUESTED_QOS_FLOW_DESCRIPTIONS_PRESENT) {
-        size = ogs_nas_5gs_encode_optional_type(pkbuf, OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_REQUESTED_QOS_FLOW_DESCRIPTIONS_TYPE);
-        ogs_assert(size >= 0);
-        encoded += size;
-
-        size = ogs_nas_5gs_encode_qos_flow_descriptions(pkbuf, &pdu_session_modification_request->requested_qos_flow_descriptions);
-        ogs_assert(size >= 0);
-        encoded += size;
-    }
-
-    if (pdu_session_modification_request->presencemask & OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_5GSM_CAUSE_PRESENT) {
-        size = ogs_nas_5gs_encode_optional_type(pkbuf, OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_5GSM_CAUSE_TYPE);
-        ogs_assert(size >= 0);
-        encoded += size;
-
-        size = ogs_nas_5gs_encode_5gsm_cause(pkbuf, &pdu_session_modification_request->gsm_cause);
-        ogs_assert(size >= 0);
-        encoded += size;
-    }
-
-    if (pdu_session_modification_request->presencemask & OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_5GSM_CAPABILITY_PRESENT) {
-        size = ogs_nas_5gs_encode_optional_type(pkbuf, OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_5GSM_CAPABILITY_TYPE);
-        ogs_assert(size >= 0);
-        encoded += size;
-
-        size = ogs_nas_5gs_encode_5gsm_capability(pkbuf, &pdu_session_modification_request->gsm_capability);
-        ogs_assert(size >= 0);
-        encoded += size;
-    }
-
-    if (pdu_session_modification_request->presencemask & OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_MAPPED_EPS_BEARER_CONTEXTS_PRESENT) {
-        size = ogs_nas_5gs_encode_optional_type(pkbuf, OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_MAPPED_EPS_BEARER_CONTEXTS_TYPE);
-        ogs_assert(size >= 0);
-        encoded += size;
-
-        size = ogs_nas_5gs_encode_mapped_eps_bearer_contexts(pkbuf, &pdu_session_modification_request->mapped_eps_bearer_contexts);
-        ogs_assert(size >= 0);
-        encoded += size;
-    }
-
-    return encoded;
-}
 
 static int encode_pdu_session_modification_reject(
         ogs_pkbuf_t *pkbuf, ogs_nas_5gs_message_t *message)
@@ -327,70 +243,6 @@ static int encode_pdu_session_modification_reject(
     return encoded;
 }
 
-static int encode_pdu_session_modification_command(
-        ogs_pkbuf_t *pkbuf, ogs_nas_5gs_message_t *message)
-{
-    ogs_nas_5gs_pdu_session_modification_command_t
-        *pdu_session_modification_command = NULL;
-    int encoded = 0;
-    int size = 0;
-
-    ogs_assert(message);
-    pdu_session_modification_command =
-        &message->gsm.pdu_session_modification_command;
-
-    if (pdu_session_modification_command->presencemask & OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_RQ_TIMER_VALUE_PRESENT) {
-        size = ogs_nas_5gs_encode_optional_type(pkbuf, OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_RQ_TIMER_VALUE_TYPE);
-        ogs_assert(size >= 0);
-        encoded += size;
-
-        size = ogs_nas_5gs_encode_gprs_timer(pkbuf, &pdu_session_modification_command->rq_timer_value);
-        ogs_assert(size >= 0);
-        encoded += size;
-    }
-
-    if (pdu_session_modification_command->presencemask & OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_EXTENDED_PROTOCOL_CONFIGURATION_OPTIONS_PRESENT) {
-        size = ogs_nas_5gs_encode_optional_type(pkbuf, OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_EXTENDED_PROTOCOL_CONFIGURATION_OPTIONS_TYPE);
-        ogs_assert(size >= 0);
-        encoded += size;
-
-        size = ogs_nas_5gs_encode_extended_protocol_configuration_options(pkbuf, &pdu_session_modification_command->extended_protocol_configuration_options);
-        ogs_assert(size >= 0);
-        encoded += size;
-    }
-
-    if (pdu_session_modification_command->presencemask & OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_5GSM_CAUSE_PRESENT) {
-        size = ogs_nas_5gs_encode_optional_type(pkbuf, OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_5GSM_CAUSE_TYPE);
-        ogs_assert(size >= 0);
-        encoded += size;
-
-        size = ogs_nas_5gs_encode_5gsm_cause(pkbuf, &pdu_session_modification_command->gsm_cause);
-        ogs_assert(size >= 0);
-        encoded += size;
-    }
-
-    if (pdu_session_modification_command->presencemask & OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_MAPPED_EPS_BEARER_CONTEXTS_PRESENT) {
-        size = ogs_nas_5gs_encode_optional_type(pkbuf, OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_MAPPED_EPS_BEARER_CONTEXTS_TYPE);
-        ogs_assert(size >= 0);
-        encoded += size;
-
-        size = ogs_nas_5gs_encode_mapped_eps_bearer_contexts(pkbuf, &pdu_session_modification_command->mapped_eps_bearer_contexts);
-        ogs_assert(size >= 0);
-        encoded += size;
-    }
-
-    if (pdu_session_modification_command->presencemask & OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_ATSSS_CONTAINER_PRESENT) {
-        size = ogs_nas_5gs_encode_optional_type(pkbuf, OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_ATSSS_CONTAINER_TYPE);
-        ogs_assert(size >= 0);
-        encoded += size;
-
-        size = ogs_nas_5gs_encode_atsss_container(pkbuf, &pdu_session_modification_command->atsss_container);
-        ogs_assert(size >= 0);
-        encoded += size;
-    }
-
-    return encoded;
-}
 
 static int encode_pdu_session_modification_complete(
         ogs_pkbuf_t *pkbuf, ogs_nas_5gs_message_t *message)
@@ -815,114 +667,6 @@ static int decode_pdu_session_establishment_reject(ogs_nas_5gs_message_t *messag
     return decoded;
 }
 
-static int decode_pdu_session_modification_request(ogs_nas_5gs_message_t *message, ogs_pkbuf_t *pkbuf)
-{
-    ogs_nas_5gs_pdu_session_modification_request_t *pdu_session_modification_request = &message->gsm.pdu_session_modification_request;
-    int decoded = 0;
-    int size = 0;
-
-    ogs_trace("[NAS] Decode PDU_SESSION_MODIFICATION_REQUEST\n");
-
-    while (pkbuf->len > 0) {
-        uint8_t *buffer = pkbuf->data;
-        uint8_t type = (*buffer) >= 0x80 ? ((*buffer) & 0xf0) : (*buffer);
-
-        size = sizeof(uint8_t);
-        if (ogs_pkbuf_pull(pkbuf, size) == NULL) {
-           ogs_error("ogs_pkbuf_pull() failed [size:%d]", (int)size);
-           return OGS_ERROR;
-        }
-        decoded += size;
-
-        switch(type) {
-        case OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_MAXIMUM_NUMBER_OF_SUPPORTED_PACKET_FILTERS_TYPE:
-            size = ogs_nas_5gs_decode_maximum_number_of_supported_packet_filters(&pdu_session_modification_request->maximum_number_of_supported_packet_filters, pkbuf);
-            if (size < 0) {
-               ogs_error("ogs_nas_5gs_decode_maximum_number_of_supported_packet_filters() failed");
-               return size;
-            }
-
-            pdu_session_modification_request->presencemask |= OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_MAXIMUM_NUMBER_OF_SUPPORTED_PACKET_FILTERS_PRESENT;
-            decoded += size;
-            break;
-        case OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_INTEGRITY_PROTECTION_MAXIMUM_DATA_RATE_TYPE:
-            size = ogs_nas_5gs_decode_integrity_protection_maximum_data_rate(&pdu_session_modification_request->integrity_protection_maximum_data_rate, pkbuf);
-            if (size < 0) {
-               ogs_error("ogs_nas_5gs_decode_integrity_protection_maximum_data_rate() failed");
-               return size;
-            }
-
-            pdu_session_modification_request->presencemask |= OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_INTEGRITY_PROTECTION_MAXIMUM_DATA_RATE_PRESENT;
-            decoded += size;
-            break;
-        case OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_EXTENDED_PROTOCOL_CONFIGURATION_OPTIONS_TYPE:
-            size = ogs_nas_5gs_decode_extended_protocol_configuration_options(&pdu_session_modification_request->extended_protocol_configuration_options, pkbuf);
-            if (size < 0) {
-               ogs_error("ogs_nas_5gs_decode_extended_protocol_configuration_options() failed");
-               return size;
-            }
-
-            pdu_session_modification_request->presencemask |= OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_EXTENDED_PROTOCOL_CONFIGURATION_OPTIONS_PRESENT;
-            decoded += size;
-            break;
-        case OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_REQUESTED_QOS_RULES_TYPE:
-            size = ogs_nas_5gs_decode_qos_rules(&pdu_session_modification_request->requested_qos_rules, pkbuf);
-            if (size < 0) {
-               ogs_error("ogs_nas_5gs_decode_qos_rules() failed");
-               return size;
-            }
-
-            pdu_session_modification_request->presencemask |= OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_REQUESTED_QOS_RULES_PRESENT;
-            decoded += size;
-            break;
-        case OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_REQUESTED_QOS_FLOW_DESCRIPTIONS_TYPE:
-            size = ogs_nas_5gs_decode_qos_flow_descriptions(&pdu_session_modification_request->requested_qos_flow_descriptions, pkbuf);
-            if (size < 0) {
-               ogs_error("ogs_nas_5gs_decode_qos_flow_descriptions() failed");
-               return size;
-            }
-
-            pdu_session_modification_request->presencemask |= OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_REQUESTED_QOS_FLOW_DESCRIPTIONS_PRESENT;
-            decoded += size;
-            break;
-        case OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_5GSM_CAUSE_TYPE:
-            size = ogs_nas_5gs_decode_5gsm_cause(&pdu_session_modification_request->gsm_cause, pkbuf);
-            if (size < 0) {
-               ogs_error("ogs_nas_5gs_decode_5gsm_cause() failed");
-               return size;
-            }
-
-            pdu_session_modification_request->presencemask |= OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_5GSM_CAUSE_PRESENT;
-            decoded += size;
-            break;
-        case OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_5GSM_CAPABILITY_TYPE:
-            size = ogs_nas_5gs_decode_5gsm_capability(&pdu_session_modification_request->gsm_capability, pkbuf);
-            if (size < 0) {
-               ogs_error("ogs_nas_5gs_decode_5gsm_capability() failed");
-               return size;
-            }
-
-            pdu_session_modification_request->presencemask |= OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_5GSM_CAPABILITY_PRESENT;
-            decoded += size;
-            break;
-        case OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_MAPPED_EPS_BEARER_CONTEXTS_TYPE:
-            size = ogs_nas_5gs_decode_mapped_eps_bearer_contexts(&pdu_session_modification_request->mapped_eps_bearer_contexts, pkbuf);
-            if (size < 0) {
-               ogs_error("ogs_nas_5gs_decode_mapped_eps_bearer_contexts() failed");
-               return size;
-            }
-
-            pdu_session_modification_request->presencemask |= OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST_MAPPED_EPS_BEARER_CONTEXTS_PRESENT;
-            decoded += size;
-            break;
-        default:
-            ogs_error("Unknown type(0x%x) or not implemented\n", type);
-            break;
-        }
-    }
-
-    return decoded;
-}
 
 static int decode_pdu_session_modification_reject(ogs_nas_5gs_message_t *message, ogs_pkbuf_t *pkbuf)
 {
@@ -963,84 +707,6 @@ static int decode_pdu_session_modification_reject(ogs_nas_5gs_message_t *message
     return decoded;
 }
 
-static int decode_pdu_session_modification_command(ogs_nas_5gs_message_t *message, ogs_pkbuf_t *pkbuf)
-{
-    ogs_nas_5gs_pdu_session_modification_command_t *pdu_session_modification_command = &message->gsm.pdu_session_modification_command;
-    int decoded = 0;
-    int size = 0;
-
-    ogs_trace("[NAS] Decode PDU_SESSION_MODIFICATION_COMMAND\n");
-
-    while (pkbuf->len > 0) {
-        uint8_t *buffer = pkbuf->data;
-        uint8_t type = (*buffer) >= 0x80 ? ((*buffer) & 0xf0) : (*buffer);
-
-        size = sizeof(uint8_t);
-        if (ogs_pkbuf_pull(pkbuf, size) == NULL) {
-           ogs_error("ogs_pkbuf_pull() failed [size:%d]", (int)size);
-           return OGS_ERROR;
-        }
-        decoded += size;
-
-        switch(type) {
-        case OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_RQ_TIMER_VALUE_TYPE:
-            size = ogs_nas_5gs_decode_gprs_timer(&pdu_session_modification_command->rq_timer_value, pkbuf);
-            if (size < 0) {
-               ogs_error("ogs_nas_5gs_decode_gprs_timer() failed");
-               return size;
-            }
-
-            pdu_session_modification_command->presencemask |= OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_RQ_TIMER_VALUE_PRESENT;
-            decoded += size;
-            break;
-        case OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_EXTENDED_PROTOCOL_CONFIGURATION_OPTIONS_TYPE:
-            size = ogs_nas_5gs_decode_extended_protocol_configuration_options(&pdu_session_modification_command->extended_protocol_configuration_options, pkbuf);
-            if (size < 0) {
-               ogs_error("ogs_nas_5gs_decode_extended_protocol_configuration_options() failed");
-               return size;
-            }
-
-            pdu_session_modification_command->presencemask |= OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_EXTENDED_PROTOCOL_CONFIGURATION_OPTIONS_PRESENT;
-            decoded += size;
-            break;
-        case OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_5GSM_CAUSE_TYPE:
-            size = ogs_nas_5gs_decode_5gsm_cause(&pdu_session_modification_command->gsm_cause, pkbuf);
-            if (size < 0) {
-               ogs_error("ogs_nas_5gs_decode_5gsm_cause() failed");
-               return size;
-            }
-
-            pdu_session_modification_command->presencemask |= OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_5GSM_CAUSE_PRESENT;
-            decoded += size;
-            break;
-        case OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_MAPPED_EPS_BEARER_CONTEXTS_TYPE:
-            size = ogs_nas_5gs_decode_mapped_eps_bearer_contexts(&pdu_session_modification_command->mapped_eps_bearer_contexts, pkbuf);
-            if (size < 0) {
-               ogs_error("ogs_nas_5gs_decode_mapped_eps_bearer_contexts() failed");
-               return size;
-            }
-
-            pdu_session_modification_command->presencemask |= OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_MAPPED_EPS_BEARER_CONTEXTS_PRESENT;
-            decoded += size;
-            break;
-        case OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_ATSSS_CONTAINER_TYPE:
-            size = ogs_nas_5gs_decode_atsss_container(&pdu_session_modification_command->atsss_container, pkbuf);
-            if (size < 0) {
-               ogs_error("ogs_nas_5gs_decode_atsss_container() failed");
-               return size;
-            }
-
-            pdu_session_modification_command->presencemask |= OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_ATSSS_CONTAINER_PRESENT;
-            decoded += size;
-            break;
-        default:
-            ogs_error("Unknown type(0x%x) or not implemented\n", type);
-            break;
-        }
-    }
-
-    return decoded;
-}
 
 static int decode_pdu_session_modification_complete(ogs_nas_5gs_message_t *message, ogs_pkbuf_t *pkbuf)
 {
@@ -1348,7 +1014,7 @@ ogs_pkbuf_t *gsmue_encode_n1_sm_info(ogs_nas_5gs_message_t *message)
         encoded += size;
         break;
     case OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST:
-        size = encode_pdu_session_modification_request(pkbuf, message);
+        size = ogs_nas_5gs_encode_pdu_session_modification_request(pkbuf, message);
         ogs_assert(size >= 0);
         encoded += size;
         break;
@@ -1358,7 +1024,7 @@ ogs_pkbuf_t *gsmue_encode_n1_sm_info(ogs_nas_5gs_message_t *message)
         encoded += size;
         break;
     case OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND:
-        size = encode_pdu_session_modification_command(pkbuf, message);
+        size = ogs_nas_5gs_encode_pdu_session_modification_command(pkbuf, message);
         ogs_assert(size >= 0);
         encoded += size;
         break;
@@ -1454,9 +1120,9 @@ int gsmue_decode_n1_sm_info(ogs_nas_5gs_message_t *message, ogs_pkbuf_t *pkbuf)
         decoded += size;
         break;
     case OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST:
-        size = decode_pdu_session_modification_request(message, pkbuf);
+        size = ogs_nas_5gs_decode_pdu_session_modification_request(message, pkbuf);
         if (size < 0) {
-           ogs_error("decode_pdu_session_modification_request() failed");
+           ogs_error("ogs_nas_5gs_decode_pdu_session_modification_request() failed");
            return size;
         }
 
@@ -1472,9 +1138,9 @@ int gsmue_decode_n1_sm_info(ogs_nas_5gs_message_t *message, ogs_pkbuf_t *pkbuf)
         decoded += size;
         break;
     case OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND:
-        size = decode_pdu_session_modification_command(message, pkbuf);
+        size = ogs_nas_5gs_decode_pdu_session_modification_command(message, pkbuf);
         if (size < 0) {
-           ogs_error("decode_pdu_session_modification_command() failed");
+           ogs_error("ogs_nas_5gs_decode_pdu_session_modification_command() failed");
            return size;
         }
 
@@ -1616,6 +1282,33 @@ ogs_pkbuf_t *gsmue_build_pdu_session_modification_command(smf_sess_t *sess)
     ogs_nas_5gs_message_t message;
 
     ogs_assert(sess);
+
+    if(sess->n26 && HOME_ROUTED_ROAMING_IN_HSMF(sess) &&
+        (sess->nsmf_param.qos_rule_code || sess->nsmf_param.qos_flow_description_code)) {
+        smf_bearer_t *bearer,*members[OGS_MAX_NUM_OF_BEARER];unsigned count=0,i;
+        uint8_t mapped[SMF_N26_MAPPED_EPS_MAX_LEN];bool remove=
+            sess->nsmf_param.qos_flow_description_code==OGS_NAS_DELETE_NEW_QOS_FLOW_DESCRIPTION ||
+            sess->nsmf_param.qos_rule_code==OGS_NAS_QOS_CODE_DELETE_EXISTING_QOS_RULE;
+        ogs_nas_qos_flow_description_t flows[OGS_NAS_MAX_NUM_OF_QOS_FLOW_DESCRIPTION];
+        ogs_nas_5gs_pdu_session_modification_command_t *command=&message.gsm.pdu_session_modification_command;
+        if(!remove && !smf_n26_prepare(sess))return NULL;
+        ogs_list_for_each_entry(&sess->qos_flow_to_modify_list,bearer,to_modify_node) {
+            if(remove && !bearer->ebi)continue;
+            if(count>=OGS_MAX_NUM_OF_BEARER)return NULL;
+            members[count++]=bearer;
+        }
+        memset(&message,0,sizeof(message));message.gsm.h.message_type=OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND;
+        if(!smf_n26_encode_mapped_eps(sess,members,count,remove,&command->mapped_eps_bearer_contexts,mapped,sizeof(mapped)))return NULL;
+        command->presencemask|=OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_MAPPED_EPS_BEARER_CONTEXTS_PRESENT;
+        if(sess->nsmf_param.qos_flow_description_code) {
+            memset(flows,0,sizeof(flows));
+            for(i=0;i<count;i++)gsm_encode_qos_flow_description(&flows[i],members[i],sess->nsmf_param.qos_flow_description_code);
+            if(ogs_nas_build_qos_flow_descriptions(&command->authorized_qos_flow_descriptions,flows,count)!=OGS_OK)return NULL;
+            command->presencemask|=OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_AUTHORIZED_QOS_FLOW_DESCRIPTIONS_PRESENT;
+        }
+        pkbuf=gsmue_encode_n1_sm_info(&message);
+        ogs_free(command->authorized_qos_flow_descriptions.buffer);return pkbuf;
+    }
 
     memset(&message, 0, sizeof(message));
     message.gsm.h.message_type = OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND;

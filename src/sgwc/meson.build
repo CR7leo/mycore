@@ -32,6 +32,8 @@ libsgwc_sources = files('''
     event.c
     timer.c
     context.c 
+    n26-target.h
+    n26-target.c
     gtp-path.c
     s11-build.c
     s11-handler.c

@@ -21,6 +21,7 @@ testunit_unit_sources = files('''
     s1ap-message-test.c
     nas-message-test.c
     gtp-message-test.c
+    n26-test.c
     ngap-message-test.c
     sbi-message-test.c
     security-test.c
@@ -38,3 +39,8 @@ testunit_unit_exe = executable('unit',
                     libsbi_dep])
 
 test('unit', testunit_unit_exe, is_parallel : false, suite: 'unit')
+
+n26_xact_exe = executable('n26-xact',
+    sources: 'n26-xact-test.c', dependencies: libgtp_dep)
+test('n26-xact', n26_xact_exe,
+    args: [meson.current_source_dir() / 'n26-test.yaml'], suite: 'unit')

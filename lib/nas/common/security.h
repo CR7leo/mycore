@@ -39,6 +39,15 @@ void ogs_nas_encrypt(uint8_t algorithm_identity,
     uint8_t *knas_enc, uint32_t count, uint8_t bearer, 
     uint8_t direction, ogs_pkbuf_t *pkbuf);
 
+/* Verify/decrypt the complete EPS TAU carried in an N26 Context Request.
+ * fivegs_security selects the 5G security bearer for 5GS -> EPS mobility.
+ * Input and stored counters are not changed. The caller commits verified_count
+ * only after successful validation. Returned plain NAS belongs to the caller. */
+ogs_pkbuf_t *ogs_nas_n26_decode_tau(bool fivegs_security,
+        uint8_t integrity_algorithm, uint8_t cipher_algorithm,
+        uint8_t *knas_int, uint8_t *knas_enc, uint32_t last_ul_count,
+        const ogs_pkbuf_t *complete_tau, uint32_t *verified_count);
+
 #ifdef __cplusplus
 }
 #endif

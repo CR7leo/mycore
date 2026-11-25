@@ -26,6 +26,9 @@
 #include "s1ap-path.h"
 #include "mme-s11-build.h"
 #include "mme-sm.h"
+#include "nas-path.h"
+#include "n26.h"
+#include "n26-target.h"
 
 static void _gtpv1v2_c_recv_cb(short when, ogs_socket_t fd, void *data)
 {
@@ -165,6 +168,18 @@ static void timeout(ogs_gtp_xact_t *xact, void *data)
     ogs_assert(mme_ue);
     enb_ue = enb_ue_find_by_id(mme_ue->enb_ue_id);
 
+    if(type==OGS_GTP2_MODIFY_BEARER_REQUEST_TYPE && xact->modify_action==OGS_GTP_MODIFY_N26_TARGET_COMMIT) {
+        mme_n26_target_modify_timeout(mme_ue);return;
+    }
+
+    if((type==OGS_GTP2_CREATE_SESSION_REQUEST_TYPE && xact->create_action==OGS_GTP_CREATE_N26_CONNECTED_TARGET) ||
+        (type==OGS_GTP2_DELETE_SESSION_REQUEST_TYPE && xact->delete_action==OGS_GTP_DELETE_N26_TARGET_PREPARATION)) {
+        mme_n26_target_gtp_timeout(sess);return;
+    }
+    if(type==OGS_GTP2_DELETE_SESSION_REQUEST_TYPE && xact->delete_action==OGS_GTP_DELETE_N26_CONNECTED_SOURCE) {
+        mme_n26_source_delete_timeout(sess,xact->id);return;
+    }
+
     switch (type) {
     case OGS_GTP2_DELETE_SESSION_REQUEST_TYPE:
         /*
@@ -192,6 +207,16 @@ static void timeout(ogs_gtp_xact_t *xact, void *data)
         /* Nothing to do */
         break;
     default:
+        if (type == OGS_GTP2_CREATE_SESSION_REQUEST_TYPE &&
+            xact->create_action == OGS_GTP_CREATE_IN_N26_TAU) {
+            mme_ue->n26_pending = false;
+            mme_ue->n26_pending_sessions = 0;
+            if (enb_ue) {
+                r = nas_eps_send_tau_reject(enb_ue, mme_ue,
+                        OGS_NAS_EMM_CAUSE_NETWORK_FAILURE);
+                ogs_expect(r == OGS_OK);
+            }
+        }
         if (enb_ue)
             mme_send_delete_session_or_mme_ue_context_release(enb_ue, mme_ue);
         else
@@ -299,6 +324,7 @@ int mme_gtp_send_create_session_request(
         return OGS_ERROR;
     }
     xact->create_action = create_action;
+    if(create_action==OGS_GTP_CREATE_N26_CONNECTED_TARGET)mme_n26_target_create_sent(sess,xact->id);
     xact->local_teid = mme_ue->gn.mme_gn_teid;
     if (enb_ue)
         xact->enb_ue_id = enb_ue->id;
@@ -345,6 +371,7 @@ int mme_gtp_send_modify_bearer_request(
         return OGS_ERROR;
     }
     xact->modify_action = modify_action;
+    if(modify_action==OGS_GTP_MODIFY_N26_TARGET_COMMIT)mme_n26_target_modify_sent(mme_ue,xact->id);
     xact->local_teid = mme_ue->gn.mme_gn_teid;
     if (enb_ue)
         xact->enb_ue_id = enb_ue->id;
@@ -390,6 +417,9 @@ int mme_gtp_send_delete_session_request(
         return OGS_ERROR;
     }
     xact->delete_action = action;
+    if(action==OGS_GTP_DELETE_N26_TARGET_PREPARATION)mme_n26_target_delete_sent(sess,xact->id);
+    if(action==OGS_GTP_DELETE_N26_CONNECTED_SOURCE)
+        sess->n26_source_delete_xact=xact->id;
     xact->local_teid = mme_ue->gn.mme_gn_teid;
     if (enb_ue)
         xact->enb_ue_id = enb_ue->id;

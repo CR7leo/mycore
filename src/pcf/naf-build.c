@@ -24,10 +24,15 @@ ogs_sbi_request_t *pcf_naf_callback_build_policyauthorization_terminate(
 {
     ogs_sbi_message_t message;
     ogs_sbi_request_t *request = NULL;
+    OpenAPI_termination_info_t termination;
     
     ogs_assert(app_session);
 
     memset(&message, 0, sizeof(message));
+    memset(&termination, 0, sizeof(termination));
+    termination.term_cause = OpenAPI_termination_cause_PDU_SESSION_TERMINATION;
+    termination.res_uri = app_session->resource_uri;
+    message.TerminationInfo = &termination;
     message.h.method = (char *)OGS_SBI_HTTP_METHOD_POST;
     message.h.uri = ogs_msprintf("%s/%s",
                 app_session->notif_uri, OGS_SBI_RESOURCE_NAME_TERMINATE);

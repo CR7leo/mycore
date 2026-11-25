@@ -21,8 +21,21 @@
 #include "nas-path.h"
 #include "ngap-path.h"
 #include "sbi-path.h"
+#include "n26.h"
 
 #include "gmm-build.h"
+
+static int create_failure(ran_ue_t *ran, amf_sess_t *sess,
+        ogs_nas_5gmm_cause_t cause, uint8_t backoff)
+{
+    if (sess->n26_pdn) {
+        ogs_sbi_message_t failure;
+        memset(&failure, 0, sizeof(failure)); failure.res_status = 502;
+        amf_n26_created(sess, &failure);
+        return OGS_OK;
+    }
+    return nas_5gs_send_back_gsm_message(ran, sess, cause, backoff);
+}
 
 int amf_nsmf_pdusession_handle_create_sm_context(
         amf_ue_t *amf_ue, ran_ue_t *ran_ue, amf_sess_t *sess,
@@ -60,7 +73,7 @@ int amf_nsmf_pdusession_handle_create_sm_context(
 
         if (!recvmsg->http.location) {
             ogs_error("[%d:%d] No http.location", sess->psi, sess->pti);
-            r = nas_5gs_send_back_gsm_message(ran_ue, sess,
+            r = create_failure(ran_ue, sess,
                     OGS_5GMM_CAUSE_PAYLOAD_WAS_NOT_FORWARDED,
                     AMF_NAS_BACKOFF_TIME);
             ogs_expect(r == OGS_OK);
@@ -76,7 +89,7 @@ int amf_nsmf_pdusession_handle_create_sm_context(
         if (rv != OGS_OK) {
             ogs_error("[%d:%d] Cannot parse http.location [%s]",
                     sess->psi, sess->pti, recvmsg->http.location);
-            r = nas_5gs_send_back_gsm_message(ran_ue, sess,
+            r = create_failure(ran_ue, sess,
                     OGS_5GMM_CAUSE_PAYLOAD_WAS_NOT_FORWARDED,
                     AMF_NAS_BACKOFF_TIME);
             ogs_expect(r == OGS_OK);
@@ -90,7 +103,7 @@ int amf_nsmf_pdusession_handle_create_sm_context(
                     sess->psi, sess->pti, recvmsg->http.location);
 
             ogs_sbi_header_free(&header);
-            r = nas_5gs_send_back_gsm_message(ran_ue, sess,
+            r = create_failure(ran_ue, sess,
                     OGS_5GMM_CAUSE_PAYLOAD_WAS_NOT_FORWARDED,
                     AMF_NAS_BACKOFF_TIME);
             ogs_expect(r == OGS_OK);
@@ -106,7 +119,7 @@ int amf_nsmf_pdusession_handle_create_sm_context(
                     amf_ue->supi, sess->psi, header.uri);
 
             ogs_sbi_header_free(&header);
-            r = nas_5gs_send_back_gsm_message(ran_ue, sess,
+            r = create_failure(ran_ue, sess,
                     OGS_5GMM_CAUSE_PAYLOAD_WAS_NOT_FORWARDED,
                     AMF_NAS_BACKOFF_TIME);
             ogs_expect(r == OGS_OK);
@@ -124,7 +137,7 @@ int amf_nsmf_pdusession_handle_create_sm_context(
                         amf_ue->supi, sess->psi);
 
                 ogs_sbi_header_free(&header);
-                r = nas_5gs_send_back_gsm_message(ran_ue, sess,
+                r = create_failure(ran_ue, sess,
                         OGS_5GMM_CAUSE_PAYLOAD_WAS_NOT_FORWARDED,
                         AMF_NAS_BACKOFF_TIME);
                 ogs_expect(r == OGS_OK);
@@ -148,6 +161,11 @@ int amf_nsmf_pdusession_handle_create_sm_context(
 
         ogs_sbi_header_free(&header);
 
+        if (sess->n26_pdn) {
+            amf_n26_created(sess, recvmsg);
+            return OGS_OK;
+        }
+
         if (sess->pdu_session_establishment_accept) {
             /*
              * [1-SERVER] /namf-comm/v1/ue-contexts/{supi}/n1-n2-messages
@@ -168,7 +186,7 @@ int amf_nsmf_pdusession_handle_create_sm_context(
                 ogs_error("[%d:%d] nas_5gs_send_to_gnb() failed",
                         sess->psi, sess->pti);
 
-                r = nas_5gs_send_back_gsm_message(ran_ue, sess,
+                r = create_failure(ran_ue, sess,
                         OGS_5GMM_CAUSE_PAYLOAD_WAS_NOT_FORWARDED,
                         AMF_NAS_BACKOFF_TIME);
                 ogs_expect(r == OGS_OK);
@@ -186,7 +204,7 @@ int amf_nsmf_pdusession_handle_create_sm_context(
         SmContextCreateError = recvmsg->SmContextCreateError;
         if (!SmContextCreateError) {
             ogs_error("[%d:%d] No SmContextCreateError", sess->psi, sess->pti);
-            r = nas_5gs_send_back_gsm_message(ran_ue, sess,
+            r = create_failure(ran_ue, sess,
                     OGS_5GMM_CAUSE_PAYLOAD_WAS_NOT_FORWARDED,
                     AMF_NAS_BACKOFF_TIME);
             ogs_expect(r == OGS_OK);
@@ -196,7 +214,7 @@ int amf_nsmf_pdusession_handle_create_sm_context(
         }
         if (!SmContextCreateError->error) {
             ogs_error("[%d:%d] No Error", sess->psi, sess->pti);
-            r = nas_5gs_send_back_gsm_message(ran_ue, sess,
+            r = create_failure(ran_ue, sess,
                     OGS_5GMM_CAUSE_PAYLOAD_WAS_NOT_FORWARDED,
                     AMF_NAS_BACKOFF_TIME);
             ogs_expect(r == OGS_OK);
@@ -229,7 +247,7 @@ int amf_nsmf_pdusession_handle_create_sm_context(
         }
 
         ogs_error("[%d:%d] 5GMM was not forwarded", sess->psi, sess->pti);
-        r = nas_5gs_send_back_gsm_message(ran_ue, sess,
+        r = create_failure(ran_ue, sess,
                 OGS_5GMM_CAUSE_PAYLOAD_WAS_NOT_FORWARDED,
                 AMF_NAS_BACKOFF_TIME);
         ogs_expect(r == OGS_OK);
@@ -259,6 +277,26 @@ int amf_nsmf_pdusession_handle_update_sm_context(
         return OGS_ERROR;
     }
 
+    if (state == AMF_UPDATE_SM_CONTEXT_OLD_N2_RELEASED) {
+        if (recvmsg->res_status == OGS_SBI_HTTP_STATUS_OK ||
+            recvmsg->res_status == OGS_SBI_HTTP_STATUS_NO_CONTENT) {
+            ogs_info("[PSI:%u] Old N2 resources deactivated; PDU retained", sess->psi);
+            return OGS_OK;
+        }
+        ogs_error("[PSI:%u] Old N2 deactivation not confirmed HTTP[%d]",
+                sess->psi, recvmsg->res_status);
+        return OGS_ERROR;
+    }
+
+    /* Drain late transactions for a context already confirmed lost. */
+    if (sess->sm_context_lost) {
+        if (!ogs_list_count(&sess->sbi.xact_list)) amf_sess_remove(sess);
+        if (state == AMF_UPDATE_SM_CONTEXT_SERVICE_REQUEST &&
+                AMF_SESSION_SYNC_DONE(amf_ue, state))
+            return nas_5gs_send_service_accept(amf_ue);
+        return OGS_OK;
+    }
+
     if (recvmsg->res_status == OGS_SBI_HTTP_STATUS_NO_CONTENT ||
         recvmsg->res_status == OGS_SBI_HTTP_STATUS_OK) {
 
@@ -267,6 +305,20 @@ int amf_nsmf_pdusession_handle_update_sm_context(
         OpenAPI_ref_to_binary_data_t *n2SmInfo = NULL;
         ogs_pkbuf_t *n1smbuf = NULL;
         ogs_pkbuf_t *n2smbuf = NULL;
+
+        if (state == AMF_UPDATE_SM_CONTEXT_MODIFIED && recvmsg->SmContextUpdatedData &&
+                recvmsg->SmContextUpdatedData->n1_sm_msg &&
+                !recvmsg->SmContextUpdatedData->n2_sm_info) {
+            ogs_pkbuf_t *part = ogs_sbi_find_part_by_content_id(recvmsg,
+                recvmsg->SmContextUpdatedData->n1_sm_msg->content_id);
+            if (part && part->len >= sizeof(ogs_nas_5gsm_header_t) &&
+                    ((ogs_nas_5gsm_header_t *)part->data)->message_type ==
+                        OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND) {
+                return nas_5gs_send_dl_nas_transport(ran_ue, sess,
+                    OGS_NAS_PAYLOAD_CONTAINER_N1_SM_INFORMATION,
+                    ogs_pkbuf_copy(part), 0, 0);
+            }
+        }
 
         if (recvmsg->SmContextUpdatedData &&
             recvmsg->SmContextUpdatedData->n2_sm_info) {
@@ -1039,6 +1091,31 @@ int amf_nsmf_pdusession_handle_update_sm_context(
             return OGS_ERROR;
         }
 
+        /* A typed SMF response is required: a routing/proxy 404 is not
+         * evidence that the session anchor disappeared. TS 24.501 5.6.1.4
+         * permits AMF-initiated status synchronization in Service Accept. */
+        if (state == AMF_UPDATE_SM_CONTEXT_SERVICE_REQUEST &&
+                recvmsg->res_status == OGS_SBI_HTTP_STATUS_NOT_FOUND &&
+                ProblemDetails->cause &&
+                !strcmp(ProblemDetails->cause, "CONTEXT_NOT_FOUND")) {
+            ogs_warn("[%s:%d] SM context confirmed lost; synchronizing PDU status",
+                    amf_ue->supi, sess->psi);
+            amf_ue->lost_pdu_session_mask |= 1u << sess->psi;
+            sess->sm_context_lost = true;
+            CLEAR_SESSION_CONTEXT(sess);
+            /* Pending non-Service-Request transactions may keep the local
+             * object alive. Never include its old N2 resources in Accept. */
+            AMF_SESS_CLEAR_N2_TRANSFER(sess, pdu_session_resource_setup_request);
+            AMF_SESS_CLEAR_N2_TRANSFER(sess, pdu_session_resource_modification_command);
+            AMF_SESS_CLEAR_N2_TRANSFER(sess, path_switch_request_ack);
+            AMF_SESS_CLEAR_N2_TRANSFER(sess, handover_request);
+            AMF_SESS_CLEAR_N2_TRANSFER(sess, handover_command);
+            if (!ogs_list_count(&sess->sbi.xact_list)) amf_sess_remove(sess);
+            if (AMF_SESSION_SYNC_DONE(amf_ue, state))
+                return nas_5gs_send_service_accept(amf_ue);
+            return OGS_OK;
+        }
+
         if (state == AMF_UPDATE_SM_CONTEXT_SERVICE_REQUEST) {
             /*
              * In a situation where the UPF is changed through High Availability
@@ -1084,12 +1161,23 @@ int amf_nsmf_pdusession_handle_update_sm_context(
             n1smbuf = ogs_sbi_find_part_by_content_id(
                     recvmsg, n1SmMsg->content_id);
             if (n1smbuf) {
+                bool modification_reject =
+                    n1smbuf->len >= sizeof(ogs_nas_5gsm_header_t) &&
+                    ((ogs_nas_5gsm_header_t *)n1smbuf->data)->extended_protocol_discriminator ==
+                        OGS_NAS_EXTENDED_PROTOCOL_DISCRIMINATOR_5GSM &&
+                    ((ogs_nas_5gsm_header_t *)n1smbuf->data)->message_type ==
+                        OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REJECT;
                 /*
                  * NOTE : The pkbuf created in the SBI message will be removed
                  *        from ogs_sbi_message_free(), so it must be copied.
                  */
-                ogs_error("[%d:%d] PDU session establishment reject [state:%d]",
-                        sess->psi, sess->pti, state);
+                if (modification_reject)
+                    ogs_warn("[%d:%d] PDU session modification rejected; "
+                            "session retained [state:%d] HTTP[%d]",
+                            sess->psi, sess->pti, state, recvmsg->res_status);
+                else
+                    ogs_error("[%d:%d] PDU session request rejected [state:%d]",
+                            sess->psi, sess->pti, state);
 
                 n1smbuf = ogs_pkbuf_copy(n1smbuf);
                 ogs_assert(n1smbuf);
@@ -1098,7 +1186,7 @@ int amf_nsmf_pdusession_handle_update_sm_context(
                 ogs_expect(r == OGS_OK);
                 ogs_assert(r != OGS_ERROR);
 
-                return OGS_ERROR;
+                return modification_reject ? OGS_OK : OGS_ERROR;
             }
         }
 
@@ -1128,8 +1216,12 @@ int amf_nsmf_pdusession_handle_update_sm_context(
         }
 #endif
 
-        ogs_error("[%d:%d] Error Indication [state:%d]",
-                sess->psi, sess->pti, state);
+        ogs_error("[%s:%d:%d] UpdateSMContext failed HTTP[%d] [state:%d] "
+                "[cause:%s title:%s detail:%s]",
+                amf_ue->supi, sess->psi, sess->pti, recvmsg->res_status, state,
+                ProblemDetails->cause ? ProblemDetails->cause : "none",
+                ProblemDetails->title ? ProblemDetails->title : "none",
+                ProblemDetails->detail ? ProblemDetails->detail : "none");
 
         r = ngap_send_error_indication2(ran_ue,
                 NGAP_Cause_PR_protocol, NGAP_CauseProtocol_semantic_error);

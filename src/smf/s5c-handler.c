@@ -23,6 +23,7 @@
 #include "fd-path.h"
 #include "s5c-build.h"
 #include "s5c-handler.h"
+#include "policy.h"
 #include "pfcp-path.h"
 
 #include "ipfw/ipfw2.h"
@@ -429,6 +430,12 @@ uint8_t smf_s5c_handle_create_session_request(
                             bearer_qos.pre_emption_capability;
             sess->session.qos.arp.pre_emption_vulnerability =
                             bearer_qos.pre_emption_vulnerability;
+            if (sess->policy_n7) {
+                sess->session.qos.arp.pre_emption_capability =
+                    smf_policy_arp_from_eps(bearer_qos.pre_emption_capability);
+                sess->session.qos.arp.pre_emption_vulnerability =
+                    smf_policy_arp_from_eps(bearer_qos.pre_emption_vulnerability);
+            }
         }
     }
 
@@ -754,7 +761,7 @@ void smf_s5c_handle_modify_bearer_request(
             indication = req->indication_flags.data;
         }
 
-        if (indication && indication->handover_indication) {
+        if (indication && indication->handover_indication && !sess->n26) {
             ogs_assert(OGS_OK == smf_epc_pfcp_send_deactivation(sess,
                     OGS_GTP2_CAUSE_ACCESS_CHANGED_FROM_NON_3GPP_TO_3GPP));
         }

@@ -18,6 +18,7 @@
  */
 
 #include "namf-handler.h"
+#include "n26-target-coordinator.h"
 #include "nsmf-handler.h"
 
 #include "nas-path.h"
@@ -529,6 +530,8 @@ int amf_namf_callback_handle_sm_context_status(
 
     ogs_assert(stream);
     ogs_assert(recvmsg);
+    if(recvmsg->h.resource.component[2] && !strncmp(recvmsg->h.resource.component[2],"n26t-",5))
+        return amf_n26_target_coordinator_status(stream,recvmsg);
 
     if (!recvmsg->h.resource.component[0]) {
         status = OGS_SBI_HTTP_STATUS_BAD_REQUEST;
@@ -549,6 +552,14 @@ int amf_namf_callback_handle_sm_context_status(
         goto cleanup;
     }
 
+    if (!strncmp(recvmsg->h.resource.component[2], "n26-", 4)) {
+        char *end;
+        unsigned long id = strtoul(recvmsg->h.resource.component[2] + 4, &end, 10);
+        sess = *end || !id || id > OGS_MAX_POOL_ID ? NULL : amf_sess_find_by_id(id);
+        if (sess && sess->amf_ue_id == amf_ue->id) goto session_found;
+        status = OGS_SBI_HTTP_STATUS_NOT_FOUND;
+        goto cleanup;
+    }
     pdu_session_identity = atoi(recvmsg->h.resource.component[2]);
     if (pdu_session_identity == OGS_NAS_PDU_SESSION_IDENTITY_UNASSIGNED) {
         status = OGS_SBI_HTTP_STATUS_BAD_REQUEST;
@@ -563,6 +574,7 @@ int amf_namf_callback_handle_sm_context_status(
         goto cleanup;
     }
 
+session_found:
     SmContextStatusNotification = recvmsg->SmContextStatusNotification;
     if (!SmContextStatusNotification) {
         status = OGS_SBI_HTTP_STATUS_BAD_REQUEST;

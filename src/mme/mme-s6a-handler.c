@@ -18,6 +18,7 @@
  */
 
 #include "nas-path.h"
+#include "n26.h"
 #include "s1ap-path.h"
 #include "sgsap-path.h"
 #include "mme-path.h"
@@ -109,6 +110,8 @@ uint8_t mme_s6a_handle_ula(
 
     mme_ue->context_identifier = slice_data->context_identifier;
 
+    if(mme_ue->n26_target)return OGS_NAS_EMM_CAUSE_REQUEST_ACCEPTED;
+
     if (mme_ue->nas_eps.type == MME_EPS_TYPE_ATTACH_REQUEST) {
         rv = nas_eps_send_emm_to_esm(mme_ue,
                 &mme_ue->pdn_connectivity_request);
@@ -117,6 +120,8 @@ uint8_t mme_s6a_handle_ula(
             return OGS_NAS_EMM_CAUSE_PROTOCOL_ERROR_UNSPECIFIED;
         }
     } else if (mme_ue->nas_eps.type == MME_EPS_TYPE_TAU_REQUEST) {
+        if (mme_ue->n26_pending && mme_ue->n26_context)
+            return mme_n26_ula(mme_ue);
         if (!SESSION_CONTEXT_IS_AVAILABLE(mme_ue)) {
             ogs_warn("No PDN Connection : UE[%s]", mme_ue->imsi_bcd);
             return OGS_NAS_EMM_CAUSE_UE_IDENTITY_CANNOT_BE_DERIVED_BY_THE_NETWORK;

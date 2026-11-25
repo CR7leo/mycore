@@ -441,6 +441,7 @@ int ogs_nas_build_qos_flow_descriptions(
             length += sizeof(target.param[j].len);
 
             switch(target.param[j].identifier) {
+            case OGS_NAX_QOS_FLOW_PARAMETER_ID_EPS_BEARER_IDENTITY:
             case OGS_NAX_QOS_FLOW_PARAMETER_ID_5QI:
                 ogs_assert(target.param[j].len == 1);
                 ogs_assert(length + target.param[j].len <=
@@ -544,6 +545,7 @@ int ogs_nas_parse_qos_flow_descriptions(
             size += sizeof(description->param[i].len);
 
             switch(description->param[i].identifier) {
+            case OGS_NAX_QOS_FLOW_PARAMETER_ID_EPS_BEARER_IDENTITY:
             case OGS_NAX_QOS_FLOW_PARAMETER_ID_5QI:
                 if (description->param[i].len != 1) {
                     ogs_error("Invalid len[%d]", description->param[i].len);

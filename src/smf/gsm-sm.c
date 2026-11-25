@@ -18,6 +18,7 @@
  */
 
 #include "binding.h"
+#include "n26.h"
 #include "sbi-path.h"
 #include "gn-handler.h"
 #include "gx-handler.h"
@@ -28,8 +29,11 @@
 #include "nsmf-handler.h"
 #include "nudm-handler.h"
 #include "npcf-handler.h"
+#include "policy.h"
 #include "namf-handler.h"
 #include "gsm-handler.h"
+#include "gsm-build.h"
+#include "gsmue-message.h"
 #include "ngap-handler.h"
 #include "gtp-path.h"
 #include "pfcp-path.h"
@@ -104,10 +108,26 @@ static bool send_ccr_init_req_gx_gy(smf_sess_t *sess, ogs_gtp_xact_t *gtp_xact)
         return false;
     }
 
-    sess->sm_data.gx_ccr_init_in_flight = true;
-    smf_gx_send_ccr(
-            sess, gtp_xact ? gtp_xact->id : OGS_INVALID_POOL_ID,
-            OGS_DIAM_GX_CC_REQUEST_TYPE_INITIAL_REQUEST);
+    if (sess->policy_n7) {
+        if (!smf_policy_prepare_eps(sess)) {
+            send_gtp_create_err_msg(sess, gtp_xact,
+                    OGS_GTP2_CAUSE_MANDATORY_IE_INCORRECT);
+            return false;
+        }
+        sess->policy_gtp_xact = gtp_xact->id;
+        sess->policy_create_pending = true;
+        if (smf_sbi_discover_and_send(OpenAPI_service_name_npcf_smpolicycontrol,
+                    NULL, smf_npcf_smpolicycontrol_build_create, sess, NULL,
+                    SMF_POLICY_EPS_CREATE, NULL) != OGS_OK) {
+            sess->policy_create_pending = false;
+            send_gtp_create_err_msg(sess, gtp_xact, OGS_GTP2_CAUSE_SYSTEM_FAILURE);
+            return false;
+        }
+    } else {
+        sess->sm_data.gx_ccr_init_in_flight = true;
+        smf_gx_send_ccr(sess, gtp_xact ? gtp_xact->id : OGS_INVALID_POOL_ID,
+                OGS_DIAM_GX_CC_REQUEST_TYPE_INITIAL_REQUEST);
+    }
 
     if (use_gy == 1) {
         /* Gy is available,
@@ -118,6 +138,17 @@ static bool send_ccr_init_req_gx_gy(smf_sess_t *sess, ogs_gtp_xact_t *gtp_xact)
                 OGS_DIAM_GY_CC_REQUEST_TYPE_INITIAL_REQUEST);
     }
     return true;
+}
+
+static void retain_failed_policy_delete(smf_sess_t *sess)
+{
+    /* N4 deletion does not prove that N7/AF state has disappeared. Keep
+     * ownership independently of the expired SBI/GTP objects and reject
+     * replacement Creates until the scoped cleanup is confirmed. */
+    if (!smf_n26_operation_busy(sess)) smf_n26_operation_free(sess);
+    smf_n26_operation_unknown(sess,
+            "N7 deletion unconfirmed; retain policy URI and address owner");
+    sess->n26_operation->removal_requested = true;
 }
 
 static bool send_ccr_termination_req_gx_gy_s6b(
@@ -144,10 +175,22 @@ static bool send_ccr_termination_req_gx_gy_s6b(
             OGS_DIAM_TERMINATION_CAUSE_DIAMETER_LOGOUT);
     }
 
-    sess->sm_data.gx_ccr_term_in_flight = true;
-    smf_gx_send_ccr(
-            sess, gtp_xact ? gtp_xact->id : OGS_INVALID_POOL_ID,
-            OGS_DIAM_GX_CC_REQUEST_TYPE_TERMINATION_REQUEST);
+    if (sess->policy_n7 && PCF_SM_POLICY_ASSOCIATED(sess)) {
+        sess->policy_gtp_xact = gtp_xact ? gtp_xact->id : OGS_INVALID_POOL_ID;
+        sess->policy_delete_pending = true;
+        if (smf_sbi_discover_and_send(OpenAPI_service_name_npcf_smpolicycontrol,
+                    NULL, smf_npcf_smpolicycontrol_build_delete, sess, NULL,
+                    SMF_POLICY_EPS_DELETE, NULL) != OGS_OK) {
+            sess->policy_delete_pending = false;
+            sess->policy_delete_failed = true;
+            retain_failed_policy_delete(sess);
+            return false;
+        }
+    } else if (!sess->policy_n7) {
+        sess->sm_data.gx_ccr_term_in_flight = true;
+        smf_gx_send_ccr(sess, gtp_xact ? gtp_xact->id : OGS_INVALID_POOL_ID,
+                OGS_DIAM_GX_CC_REQUEST_TYPE_TERMINATION_REQUEST);
+    }
 
     if (use_gy == 1) {
         /* Gy is available,
@@ -469,6 +512,16 @@ void smf_gsm_state_wait_epc_auth_initial(ogs_fsm_t *s, smf_event_t *e)
     ogs_assert(sess);
 
     switch (e->h.id) {
+    case OGS_EVENT_SBI_CLIENT:
+        if (e->h.sbi.state != SMF_POLICY_EPS_CREATE || !sess->policy_create_pending)
+            break;
+        gtp_xact = ogs_gtp_xact_find_by_id(sess->policy_gtp_xact);
+        sess->policy_create_pending = false;
+        sess->policy_create_failed = !gtp_xact ||
+            e->h.sbi.message->res_status != OGS_SBI_HTTP_STATUS_CREATED ||
+            !smf_npcf_smpolicycontrol_handle_create(sess, NULL, e->h.sbi.message);
+        if (!gtp_xact) return;
+        goto test_can_proceed;
     case SMF_EVT_S6B_MESSAGE:
         s6b_message = e->s6b_message;
         ogs_assert(s6b_message);
@@ -532,8 +585,9 @@ test_can_proceed:
     /* First wait for both Gx and Gy requests to be done: */
     if (!sess->sm_data.s6b_aar_in_flight &&
         !sess->sm_data.gx_ccr_init_in_flight &&
+        !sess->policy_create_pending &&
         !sess->sm_data.gy_ccr_init_in_flight) {
-        diam_err = ER_DIAMETER_SUCCESS;
+        diam_err = sess->policy_create_failed ? ER_DIAMETER_UNABLE_TO_COMPLY : ER_DIAMETER_SUCCESS;
         if (sess->sm_data.s6b_aaa_err != ER_DIAMETER_SUCCESS)
             diam_err = sess->sm_data.s6b_aaa_err;
         if (sess->sm_data.gx_cca_init_err != ER_DIAMETER_SUCCESS)
@@ -550,7 +604,7 @@ test_can_proceed:
                     gtp_xact ? gtp_xact->id : OGS_INVALID_POOL_ID, 0));
         } else {
             /* Tear down Gx/Gy session if its sm_data.*init_err == ER_DIAMETER_SUCCESS */
-            if (sess->sm_data.gx_cca_init_err == ER_DIAMETER_SUCCESS) {
+            if (!sess->policy_n7 && sess->sm_data.gx_cca_init_err == ER_DIAMETER_SUCCESS) {
                 sess->sm_data.gx_ccr_term_in_flight = true;
                 smf_gx_send_ccr(
                     sess, gtp_xact ? gtp_xact->id : OGS_INVALID_POOL_ID,
@@ -863,6 +917,10 @@ void smf_gsm_state_wait_pfcp_establishment(ogs_fsm_t *s, smf_event_t *e)
                             OpenAPI_service_name_nsmf_pdusession, NULL,
                             smf_nsmf_pdusession_build_create_data,
                             sess, NULL, 0, NULL);
+                    if (r != OGS_OK && sess->n26_importing) {
+                        smf_n26_hr_import_failed(sess, 503, false);
+                        return;
+                    }
                     ogs_expect(r == OGS_OK);
                     ogs_assert(r != OGS_ERROR);
                 } else if (HOME_ROUTED_ROAMING_IN_HSMF(sess)) {
@@ -1168,6 +1226,7 @@ void smf_gsm_state_operational(ogs_fsm_t *s, smf_event_t *e)
                 CASE(OGS_SBI_RESOURCE_NAME_MODIFY)
                     rc = smf_nsmf_handle_update_data_in_hsmf(
                             sess, stream, sbi_message);
+                    if (sess->nsmf_param.response_sent) break;
                     if (rc == true) {
                         switch (sess->nsmf_param.request_indication) {
                         case OpenAPI_request_indication_UE_REQ_PDU_SES_MOD:
@@ -1431,8 +1490,9 @@ void smf_gsm_state_operational(ogs_fsm_t *s, smf_event_t *e)
                                     sess->nsmf_param.request_indication);
                         }
                     } else {
-                        ogs_error("smf_nsmf_handle_update_data_in_hsmf() "
-                                "failed");
+                        ogs_warn("[%s:%d] H-SMF update rejected; session retained "
+                                "[smContextRef:%s]", smf_ue->supi, sess->psi,
+                                sess->sm_context_ref);
                     }
                     break;
                 CASE(OGS_SBI_RESOURCE_NAME_RELEASE)
@@ -1775,6 +1835,96 @@ void smf_gsm_state_operational(ogs_fsm_t *s, smf_event_t *e)
                                     sess, stream, OpenAPI_ho_state_COMPLETED);
                             break;
                         case SMF_UPDATE_STATE_UE_REQ_MOD:
+                            if (sbi_message->res_status == OGS_SBI_HTTP_STATUS_OK &&
+                                sbi_message->HsmfUpdatedData &&
+                                sbi_message->HsmfUpdatedData->n1_sm_info_to_ue) {
+                                OpenAPI_hsmf_updated_data_t *data = sbi_message->HsmfUpdatedData;
+                                ogs_pkbuf_t *part = ogs_sbi_find_part_by_content_id(
+                                    sbi_message, data->n1_sm_info_to_ue->content_id);
+                                ogs_pkbuf_t *copy = part ? ogs_pkbuf_copy(part) : NULL;
+                                ogs_nas_5gs_message_t nas;
+                                if (copy && gsmue_decode_n1_sm_info(&nas, copy) == OGS_OK &&
+                                        nas.gsm.h.message_type == OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND) {
+                                    ogs_pkbuf_t *packet;
+                                    if ((nas.gsm.pdu_session_modification_command.presencemask &
+                                            OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMMAND_MAPPED_EPS_BEARER_CONTEXTS_PRESENT) &&
+                                            !smf_n26_apply_mapped_command(sess,
+                                                &nas.gsm.pdu_session_modification_command.mapped_eps_bearer_contexts)) {
+                                        ogs_pkbuf_free(copy);
+                                        if (stream) smf_sbi_send_sm_context_update_error_log(stream,
+                                                502, "Invalid home EPS mapping", NULL);
+                                        break;
+                                    }
+                                    nas.gsm.h.extended_protocol_discriminator = OGS_NAS_EXTENDED_PROTOCOL_DISCRIMINATOR_5GSM;
+                                    nas.gsm.h.pdu_session_identity = sess->psi;
+                                    nas.gsm.h.procedure_transaction_identity = sess->pti;
+                                    packet = ogs_nas_5gs_plain_encode(&nas);
+                                    ogs_assert(packet);
+                                    if (sess->control_mod_response) ogs_pkbuf_free(sess->control_mod_response);
+                                    sess->control_mod_response = ogs_pkbuf_copy(packet);
+                                    if (data->max_integrity_protected_data_rate_ul)
+                                        sess->integrity_protection.mbr_ul = data->max_integrity_protected_data_rate_ul;
+                                    if (data->max_integrity_protected_data_rate_dl)
+                                        sess->integrity_protection.mbr_dl = data->max_integrity_protected_data_rate_dl;
+                                    if (stream) smf_sbi_send_sm_context_updated_data_n1_n2_message(
+                                        sess, stream, packet, OpenAPI_n2_sm_info_type_NULL, NULL);
+                                    else ogs_pkbuf_free(packet);
+                                    ogs_pkbuf_free(copy);
+                                    sess->amf_to_vsmf_modify_stream_id = OGS_INVALID_POOL_ID;
+                                    break;
+                                }
+                                if (copy) ogs_pkbuf_free(copy);
+                                if (stream) smf_sbi_send_sm_context_update_error_log(stream,
+                                    502, "Invalid home control response", NULL);
+                                break;
+                            }
+                            if (sbi_message->res_status != OGS_SBI_HTTP_STATUS_OK &&
+                                sbi_message->res_status != OGS_SBI_HTTP_STATUS_NO_CONTENT) {
+                                OpenAPI_hsmf_update_error_t *error =
+                                    sbi_message->HsmfUpdateError;
+                                ogs_pkbuf_t *rejected = NULL;
+                                uint8_t cause = OGS_5GSM_CAUSE_INVALID_MANDATORY_INFORMATION;
+
+                                if (error && error->n1_sm_info_to_ue &&
+                                        error->n1_sm_info_to_ue->content_id) {
+                                    ogs_pkbuf_t *part = ogs_sbi_find_part_by_content_id(
+                                        sbi_message, error->n1_sm_info_to_ue->content_id);
+                                    if (part) {
+                                        ogs_nas_5gs_message_t nas;
+                                        ogs_pkbuf_t *copy = ogs_pkbuf_copy(part);
+                                        ogs_assert(copy);
+                                        if (gsmue_decode_n1_sm_info(&nas, copy) == OGS_OK &&
+                                            nas.gsm.h.message_type ==
+                                                OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REJECT) {
+                                            cause = nas.gsm.pdu_session_modification_reject.gsm_cause;
+                                        }
+                                        ogs_pkbuf_free(copy);
+                                    }
+                                }
+                                if (error && error->n1sm_cause) {
+                                    uint64_t value = ogs_uint64_from_string_hexadecimal(
+                                            error->n1sm_cause);
+                                    if (value && value <= UINT8_MAX) cause = value;
+                                }
+                                /* N16 carries the N1 SM payload without PSI/PTI.
+                                 * V-SMF restores the UE header from its context. */
+                                rejected = gsm_build_pdu_session_modification_reject(
+                                        sess, cause);
+                                ogs_assert(rejected);
+                                if (stream) {
+                                    smf_sbi_send_sm_context_update_error_n1_n2_message(
+                                        stream, sbi_message->res_status, rejected,
+                                        OpenAPI_n2_sm_info_type_NULL, NULL);
+                                } else {
+                                    ogs_pkbuf_free(rejected);
+                                }
+                                sess->amf_to_vsmf_modify_stream_id = OGS_INVALID_POOL_ID;
+                                ogs_warn("[%s:%d] Home modification rejected HTTP[%d]; "
+                                        "visited session retained [smContextRef:%s]",
+                                        smf_ue->supi, sess->psi, sbi_message->res_status,
+                                        sess->sm_context_ref);
+                                break;
+                            }
                             if (sess->amf_to_vsmf_modify_stream_id >=
                                     OGS_MIN_POOL_ID &&
                                 sess->amf_to_vsmf_modify_stream_id <=
@@ -1797,8 +1947,20 @@ void smf_gsm_state_operational(ogs_fsm_t *s, smf_event_t *e)
                                     &smf_gsm_state_wait_pfcp_deletion);
                         break;
                     DEFAULT
+                        if (sess->n26_importing && sbi_message->res_status != OGS_SBI_HTTP_STATUS_CREATED) {
+                            bool source_unchanged =
+                                sbi_message->res_status == OGS_SBI_HTTP_STATUS_CONFLICT &&
+                                sbi_message->ProblemDetails && sbi_message->ProblemDetails->title &&
+                                !strcmp(sbi_message->ProblemDetails->title, "No matching home EPS anchor");
+                            smf_n26_hr_import_failed(sess, sbi_message->res_status, source_unchanged);
+                            break;
+                        }
                         if (smf_nsmf_handle_created_data_in_vsmf(
                                     sess, sbi_message) == false) {
+                            if (sess->n26_importing) {
+                                smf_n26_hr_import_failed(sess, 502, false);
+                                break;
+                            }
                             ogs_error("[%s:%d] create_pdu_session "
                                     "failed() [%d]",
                                     smf_ue->supi, sess->psi,
@@ -1845,28 +2007,18 @@ void smf_gsm_state_operational(ogs_fsm_t *s, smf_event_t *e)
      */
                     switch (e->h.sbi.state) {
                     case SMF_CREATE_STATE_NONE:
-                        ogs_list_for_each_entry(
-                                &sess->qos_flow_to_modify_list,
-                                qos_flow, to_modify_node) {
-                            ogs_pfcp_far_t *dl_far = qos_flow->dl_far;
-                            ogs_assert(dl_far);
-
-                            dl_far->apply_action = OGS_PFCP_APPLY_ACTION_FORW;
-                            ogs_assert(OGS_OK ==
-                                ogs_pfcp_ip_to_outer_header_creation(
-                                    &sess->remote_dl_ip,
-                                    &dl_far->outer_header_creation,
-                                    &dl_far->outer_header_creation_len));
-                            dl_far->outer_header_creation.teid =
-                                sess->remote_dl_teid;
+                        if (!smf_qos_activation_response_allowed(sess,
+                                    e->qos_activation_snapshot,
+                                    sbi_message->res_status)) {
+                            ogs_warn("N16 QoS activation rejected: failed response or obsolete owner/tunnel");
+                            break;
                         }
-
-                        ogs_assert(OGS_OK ==
-                                smf_5gc_pfcp_send_qos_flow_list_modification_request(
-                                    sess, NULL,
-                                    OGS_PFCP_MODIFY_HOME_ROUTED_ROAMING|
-                                    OGS_PFCP_MODIFY_DL_ONLY|
-                                    OGS_PFCP_MODIFY_ACTIVATE, 0));
+                        rv = smf_5gc_pfcp_send_qos_activation_snapshot(
+                                sess, e->qos_activation_snapshot);
+                        if (rv == OGS_DONE)
+                            ogs_info("N16 QoS activation obsolete: original flow removed/removing");
+                        else if (rv != OGS_OK)
+                            ogs_error("N16 QoS activation send failed; cleanup responsibility remains");
                         break;
                     case SMF_UPDATE_STATE_NONE:
                         /* Nothing to do */
@@ -1918,6 +2070,26 @@ void smf_gsm_state_operational(ogs_fsm_t *s, smf_event_t *e)
 
         switch (nas_message->gsm.h.message_type) {
         case OGS_NAS_5GS_PDU_SESSION_MODIFICATION_REQUEST:
+            {
+                ogs_pkbuf_t *request = ogs_nas_5gs_plain_encode(nas_message);
+                ogs_assert(request);
+                if (sess->control_mod_request && sess->control_mod_response &&
+                        request->len == sess->control_mod_request->len &&
+                        !memcmp(request->data, sess->control_mod_request->data, request->len)) {
+                    /* Preserve the original create/modify operation and PTI
+                     * when the UE repeats a request before Modification Complete. */
+                    smf_sbi_send_sm_context_updated_data_n1_n2_message(sess, stream,
+                            ogs_pkbuf_copy(sess->control_mod_response),
+                            OpenAPI_n2_sm_info_type_NULL, NULL);
+                    ogs_pkbuf_free(request);
+                    ogs_info("[%s:%d] Control modification retransmission served", smf_ue->supi, sess->psi);
+                    break;
+                }
+                if (sess->control_mod_request) ogs_pkbuf_free(sess->control_mod_request);
+                if (sess->control_mod_response) ogs_pkbuf_free(sess->control_mod_response);
+                sess->control_mod_request = request;
+                sess->control_mod_response = NULL;
+            }
             if (HOME_ROUTED_ROAMING_IN_VSMF(sess)) {
                 sess->nsmf_param.request_indication =
                     OpenAPI_request_indication_UE_REQ_PDU_SES_MOD;
@@ -1931,7 +2103,11 @@ void smf_gsm_state_operational(ogs_fsm_t *s, smf_event_t *e)
             } else {
                 rv = gsm_handle_pdu_session_modification_request(sess, stream,
                         &nas_message->gsm.pdu_session_modification_request);
-                if (rv != OGS_OK) {
+                if (rv == OGS_DONE) {
+                    ogs_warn("[%s:%d] Modification rejected; session retained "
+                            "[smContextRef:%s]", smf_ue->supi, sess->psi,
+                            sess->sm_context_ref);
+                } else if (rv != OGS_OK) {
                     ogs_error("[%s:%d] Cannot handle NAS message",
                             smf_ue->supi, sess->psi);
                     OGS_FSM_TRAN(s, smf_gsm_state_exception);
@@ -1940,6 +2116,9 @@ void smf_gsm_state_operational(ogs_fsm_t *s, smf_event_t *e)
             break;
 
         case OGS_NAS_5GS_PDU_SESSION_MODIFICATION_COMPLETE:
+            if (sess->control_mod_request) ogs_pkbuf_free(sess->control_mod_request);
+            if (sess->control_mod_response) ogs_pkbuf_free(sess->control_mod_response);
+            sess->control_mod_request = sess->control_mod_response = NULL;
             ogs_assert(true == ogs_sbi_send_http_status_no_content(stream));
             if (HOME_ROUTED_ROAMING_IN_VSMF(sess)) {
     /*
@@ -2994,6 +3173,18 @@ void smf_gsm_state_wait_epc_auth_release(ogs_fsm_t *s, smf_event_t *e)
     case SMF_EVT_N4_MESSAGE:
         break; /* ignore */
 
+    case OGS_EVENT_SBI_CLIENT:
+        if (e->h.sbi.state != SMF_POLICY_EPS_DELETE || !sess->policy_delete_pending)
+            break;
+        gtp_xact = ogs_gtp_xact_find_by_id(sess->policy_gtp_xact);
+        sess->policy_delete_pending = false;
+        sess->policy_delete_failed =
+            e->h.sbi.message->res_status != OGS_SBI_HTTP_STATUS_NO_CONTENT &&
+            e->h.sbi.message->res_status != OGS_SBI_HTTP_STATUS_NOT_FOUND;
+        if (!sess->policy_delete_failed) PCF_SM_POLICY_CLEAR(sess);
+        else retain_failed_policy_delete(sess);
+        goto test_can_proceed;
+
     case SMF_EVT_GX_MESSAGE:
         gx_message = e->gx_message;
         ogs_assert(gx_message);
@@ -3048,11 +3239,12 @@ void smf_gsm_state_wait_epc_auth_release(ogs_fsm_t *s, smf_event_t *e)
     return;
 
 test_can_proceed:
-    /* First wait for both Gx and Gy requests to be done: */
+    /* N7 and independently configured charging must both have completed. */
     if (!sess->sm_data.gx_ccr_term_in_flight &&
         !sess->sm_data.gy_ccr_term_in_flight &&
+        !sess->policy_delete_pending &&
         !sess->sm_data.s6b_str_in_flight) {
-        diam_err = ER_DIAMETER_SUCCESS;
+        diam_err = sess->policy_delete_failed ? ER_DIAMETER_UNABLE_TO_COMPLY : ER_DIAMETER_SUCCESS;
         if (sess->sm_data.gx_cca_term_err != ER_DIAMETER_SUCCESS)
             diam_err = sess->sm_data.gx_cca_term_err;
         if (sess->sm_data.gy_cca_term_err != ER_DIAMETER_SUCCESS)
@@ -3083,7 +3275,8 @@ test_can_proceed:
                 send_gtp_delete_err_msg(sess, gtp_xact, gtp_cause);
             }
         }
-        OGS_FSM_TRAN(s, smf_gsm_state_session_will_release);
+        if (!sess->policy_delete_failed)
+            OGS_FSM_TRAN(s, smf_gsm_state_session_will_release);
     }
 }
 

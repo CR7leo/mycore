@@ -64,6 +64,7 @@ libsmf_sources = files('''
     gsmue-message.h
     gsm-build.h
     gsm-handler.h
+    gsm-control.c
     nas-path.h
     ngap-build.h
     ngap-handler.h
@@ -76,6 +77,12 @@ libsmf_sources = files('''
     event.c
     timer.c
     context.c
+    n26.c
+    n26-mapping.c
+    n26-plane.c
+    n26-native.c
+    policy.c
+    policy.h
     smf-sm.c
     gsm-sm.c
     pfcp-sm.c

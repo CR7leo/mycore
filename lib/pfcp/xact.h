@@ -69,6 +69,7 @@ typedef struct ogs_pfcp_xact_s {
 
     uint64_t        local_seid;     /**< Local SEID,
                                          expected in reply from peer */
+    uint64_t        resource_operation_generation;
 
     ogs_pool_id_t   assoc_xact_id;  /**< Associated GTP transaction ID */
     ogs_pkbuf_t     *gtpbuf;        /**< GTP packet buffer */
@@ -118,6 +119,7 @@ typedef struct ogs_pfcp_xact_s {
 #define OGS_PFCP_MODIFY_URR_TIME_QUOTA ((uint64_t)1<<32)
 #define OGS_PFCP_MODIFY_URR_VOLUME_THRESH ((uint64_t)1<<33)
 #define OGS_PFCP_MODIFY_URR_TIME_THRESH ((uint64_t)1<<34)
+#define OGS_PFCP_MODIFY_N26 ((uint64_t)1<<35)
     uint64_t        modify_flags;
 
 #define OGS_PFCP_DELETE_TRIGGER_LOCAL_INITIATED 1
@@ -127,6 +129,7 @@ typedef struct ogs_pfcp_xact_s {
 #define OGS_PFCP_DELETE_TRIGGER_SMF_INITIATED 5
 #define OGS_PFCP_DELETE_TRIGGER_AMF_RELEASE_SM_CONTEXT 6
 #define OGS_PFCP_DELETE_TRIGGER_AMF_UPDATE_SM_CONTEXT 7
+#define OGS_PFCP_DELETE_TRIGGER_N26_VSMF_ONLY 8
     int             delete_trigger;
 
     ogs_list_t      pdr_to_create_list;
