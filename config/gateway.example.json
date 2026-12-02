@@ -1,0 +1,13 @@
+{
+  "CentreURL": "https://smsc.ims.example:9443",
+  "Certificate": "/etc/ip-sm-gw/gateway.pem",
+  "PrivateKey": "/etc/ip-sm-gw/gateway.key",
+  "CentreCA": "/etc/ip-sm-gw/centre-ca.pem",
+  "Home": "46088",
+  "Gateway": "ip-sm-gw-88",
+  "Instance": "isc-a",
+  "CallDomain": "sms.ims.example",
+  "SCNumber": "12025550100",
+  "Workers": 6,
+  "ClaimWorkers": 2
+}
