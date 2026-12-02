@@ -1,0 +1,123 @@
+[
+  {
+    "gateway": "ip-sm-gw-88",
+    "operation": "submissions",
+    "request": {
+      "submissionKey": "call.23",
+      "sender": {
+        "digits": "12025550101",
+        "ton": 1,
+        "npi": 1
+      },
+      "scAddress": {
+        "digits": "12025550100",
+        "ton": 1,
+        "npi": 1
+      },
+      "submitTpdu": "21230b912120550501f200000141"
+    },
+    "response": {
+      "messageId": "m-1",
+      "acceptedAt": "2026-12-01T00:00:00Z"
+    }
+  },
+  {
+    "gateway": "smsf-88",
+    "operation": "reachability",
+    "request": {
+      "subscriber": {
+        "digits": "12025550102",
+        "ton": 1,
+        "npi": 1
+      },
+      "domain": "nas",
+      "version": 1,
+      "state": "registered",
+      "validUntil": "2026-12-01T00:05:00Z",
+      "reason": "registration"
+    },
+    "response": {
+      "disposition": "applied"
+    }
+  },
+  {
+    "gateway": "smsf-88",
+    "operation": "claims",
+    "request": {
+      "claimId": "poll1"
+    },
+    "response": {
+      "messageId": "m-1",
+      "roundId": "r-a-1",
+      "attemptId": "a-1",
+      "gatewayId": "smsf-88",
+      "domain": "nas",
+      "recipient": {
+        "digits": "12025550102",
+        "ton": 1,
+        "npi": 1
+      },
+      "scAddress": {
+        "digits": "12025550100",
+        "ton": 1,
+        "npi": 1
+      },
+      "mtTpdu": "040b912120550501f10000622110000000000141",
+      "expiresAt": "2026-12-02T00:00:00Z",
+      "leaseUntil": "2026-12-01T00:00:30Z",
+      "version": 1,
+      "action": "dispatch"
+    }
+  },
+  {
+    "gateway": "smsf-88",
+    "operation": "results",
+    "request": {
+      "messageId": "m-1",
+      "attemptId": "a-1",
+      "domain": "nas",
+      "transactionId": "nas.51",
+      "eventId": "rp-51",
+      "stage": "rp_ack",
+      "occurredAt": "2026-12-01T00:00:00Z",
+      "version": 1
+    },
+    "response": {
+      "disposition": "applied"
+    }
+  },
+  {
+    "gateway": "ip-sm-gw-88",
+    "operation": "lookup",
+    "request": {
+      "submissionKey": "call.23",
+      "sender": {
+        "digits": "12025550101",
+        "ton": 1,
+        "npi": 1
+      }
+    },
+    "response": {
+      "messageId": "m-1",
+      "acceptedAt": "2026-12-01T00:00:00Z",
+      "state": "delivered",
+      "attempts": [
+        {
+          "roundId": "r-a-1",
+          "attemptId": "a-1",
+          "gatewayId": "smsf-88",
+          "domain": "nas",
+          "events": [
+            {
+              "eventId": "rp-51",
+              "stage": "rp_ack",
+              "occurredAt": "2026-12-01T00:00:00Z",
+              "version": 1
+            }
+          ]
+        }
+      ],
+      "reportId": "sr-m-1"
+    }
+  }
+]

@@ -1,0 +1,48 @@
+{
+  "Listen": "127.0.0.1:9443",
+  "MetricsListen": "127.0.0.1:9098",
+  "Certificate": "pki/smsc.pem",
+  "PrivateKey": "pki/smsc.key",
+  "ClientCA": "pki/gateway-ca.pem",
+  "DBConnections": 32,
+  "LeaseSeconds": 30,
+  "RetrySeconds": 60,
+  "ValiditySeconds": 86400,
+  "Homes": {
+    "46088": {
+      "SCAddress": {
+        "digits": "12025550100",
+        "ton": 1,
+        "npi": 1
+      },
+      "Gateways": {
+        "ip-sm-gw-88": "ims",
+        "smsf-88": "nas"
+      },
+      "Subscribers": [
+        {
+          "Address": {
+            "digits": "12025550101",
+            "ton": 1,
+            "npi": 1
+          },
+          "Gateways": [
+            "ip-sm-gw-88",
+            "smsf-88"
+          ]
+        },
+        {
+          "Address": {
+            "digits": "12025550102",
+            "ton": 1,
+            "npi": 1
+          },
+          "Gateways": [
+            "smsf-88",
+            "ip-sm-gw-88"
+          ]
+        }
+      ]
+    }
+  }
+}
