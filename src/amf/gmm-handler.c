@@ -17,6 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "sms-path.h"
 #include "nas-security.h"
 
 #include "ngap-path.h"
@@ -398,6 +399,10 @@ ogs_nas_5gmm_cause_t gmm_handle_registration_update(
     ogs_assert(pdu_session_status);
     update_type = &registration_request->update_type;
     ogs_assert(update_type);
+    amf_sms_registration_update(amf_ue, ogs_global_conf()->parameter.sms_over_nas &&
+            (registration_request->presencemask & OGS_NAS_5GS_REGISTRATION_REQUEST_5GS_UPDATE_TYPE_PRESENT) &&
+            update_type->sms_over_nas_supported);
+
 
     served_tai_index = amf_find_served_tai(&amf_ue->nr_tai);
     if (served_tai_index < 0) {
@@ -892,6 +897,7 @@ int gmm_handle_deregistration_request(amf_ue_t *amf_ue,
     ogs_assert(ran_ue);
     ogs_assert(deregistration_request);
 
+    amf_sms_deactivate(amf_ue);
     de_registration_type = &deregistration_request->de_registration_type;
 
     /* Set 5GS De-registration Type */
@@ -1224,6 +1230,9 @@ int gmm_handle_ul_nas_transport(ran_ue_t *ran_ue, amf_ue_t *amf_ue,
         ogs_assert(r != OGS_ERROR);
         return OGS_ERROR;
     }
+
+    if (payload_container_type->value == OGS_NAS_PAYLOAD_CONTAINER_SMS)
+        return amf_sms_uplink(amf_ue, payload_container);
 
     if ((ul_nas_transport->presencemask &
         OGS_NAS_5GS_UL_NAS_TRANSPORT_PDU_SESSION_ID_PRESENT) == 0) {

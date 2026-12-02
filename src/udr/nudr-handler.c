@@ -309,6 +309,60 @@ bool udr_nudr_dr_handle_subscription_context(
         return false;
     }
 
+    if (recvmsg->h.resource.component[3] &&
+            !strcmp(recvmsg->h.resource.component[3], OGS_SBI_RESOURCE_NAME_SMSF_3GPP_ACCESS)) {
+        char *json = NULL;
+        if (!strcmp(recvmsg->h.method, OGS_SBI_HTTP_METHOD_GET)) {
+            rv = ogs_dbi_get_smsf(supi + strlen("imsi-"), &json);
+            if (rv != OGS_OK)
+                return ogs_sbi_server_send_error(stream, rv == OGS_NOTFOUND ? 404 : 500,
+                        recvmsg, "No SMSF registration", supi, NULL);
+            cJSON *object = cJSON_Parse(json);
+            ogs_free(json);
+            memset(&sendmsg, 0, sizeof(sendmsg));
+            sendmsg.SmsfRegistration = object ? OpenAPI_smsf_registration_parseFromJSON(object) : NULL;
+            cJSON_Delete(object);
+            if (!sendmsg.SmsfRegistration)
+                return ogs_sbi_server_send_error(stream, 500, recvmsg, "Invalid stored registration", supi, NULL);
+            response = ogs_sbi_build_response(&sendmsg, OGS_SBI_HTTP_STATUS_OK);
+            OpenAPI_smsf_registration_free(sendmsg.SmsfRegistration);
+            return response && ogs_sbi_server_send_response(stream, response);
+        }
+        if (!strcmp(recvmsg->h.method, OGS_SBI_HTTP_METHOD_PUT) && recvmsg->SmsfRegistration) {
+            cJSON *object = OpenAPI_smsf_registration_convertToJSON(recvmsg->SmsfRegistration);
+            json = object ? cJSON_PrintUnformatted(object) : NULL;
+            cJSON_Delete(object);
+            if (!json) return false;
+        } else if (strcmp(recvmsg->h.method, OGS_SBI_HTTP_METHOD_DELETE)) {
+            return ogs_sbi_server_send_error(stream, OGS_SBI_HTTP_STATUS_BAD_REQUEST,
+                    recvmsg, "Invalid SMSF registration", supi, NULL);
+        }
+        int64_t generation = 0;
+        if (recvmsg->http.smsf_generation) {
+            const char *value = recvmsg->http.smsf_generation;
+            char *end = NULL;
+            errno = 0;
+            generation = strtoll(value, &end, 10);
+            if (errno || end == value || *end || generation <= 0) {
+                cJSON_free(json);
+                return ogs_sbi_server_send_error(stream, 400, recvmsg, "Invalid SMSF generation",
+                                                 supi, NULL);
+            }
+        }
+        rv = ogs_dbi_set_smsf(supi + strlen("imsi-"), json, generation);
+        cJSON_free(json);
+        if (rv != OGS_OK)
+            return ogs_sbi_server_send_error(
+                stream,
+                rv == OGS_NOTFOUND ? OGS_SBI_HTTP_STATUS_NOT_FOUND
+                : rv == OGS_RETRY  ? 409
+                                   : OGS_SBI_HTTP_STATUS_INTERNAL_SERVER_ERROR,
+                recvmsg, "SMSF registration update failed", supi, NULL);
+        memset(&sendmsg, 0, sizeof(sendmsg));
+        response = ogs_sbi_build_response(&sendmsg, OGS_SBI_HTTP_STATUS_NO_CONTENT);
+        return response && ogs_sbi_server_send_response(stream, response);
+    }
+
     SWITCH(recvmsg->h.resource.component[3])
     CASE(OGS_SBI_RESOURCE_NAME_AMF_3GPP_ACCESS)
         SWITCH(recvmsg->h.method)
@@ -498,6 +552,8 @@ bool udr_nudr_dr_handle_subscription_provisioned(
     OpenAPI_session_management_subscription_data_t
         *SessionManagementSubscriptionData = NULL;
     OpenAPI_smf_selection_subscription_data_t SmfSelectionSubscriptionData;
+    OpenAPI_sms_subscription_data_t sms = {0};
+    OpenAPI_sms_management_subscription_data_t sms_management = {0};
 
     OpenAPI_list_t *GpsiList = NULL;
     OpenAPI_ambr_rm_t SubscribedUeAmbr;
@@ -582,6 +638,29 @@ bool udr_nudr_dr_handle_subscription_provisioned(
         strerror = ogs_msprintf("[%s] Cannot find SUPI in DB", supi);
         status = OGS_SBI_HTTP_STATUS_NOT_FOUND;
         goto cleanup;
+    }
+
+    const char *resource = recvmsg->h.resource.component[4];
+    if (resource && (!strcmp(resource, OGS_SBI_RESOURCE_NAME_SMS_DATA) ||
+            !strcmp(resource, OGS_SBI_RESOURCE_NAME_SMS_MNG_DATA))) {
+        bool allowed = subscription_data.sms_over_nas &&
+            subscription_data.subscriber_status == OGS_SUBSCRIBER_STATUS_SERVICE_GRANTED;
+        memset(&sendmsg, 0, sizeof(sendmsg));
+        if (!strcmp(resource, OGS_SBI_RESOURCE_NAME_SMS_DATA)) {
+            sms.is_sms_subscribed = true;
+            sms.sms_subscribed = allowed;
+            sendmsg.SmsSubscriptionData = &sms;
+        } else {
+            sms_management.is_mo_sms_subscribed = true;
+            sms_management.is_mt_sms_subscribed = true;
+            sms_management.mo_sms_subscribed = allowed;
+            sms_management.mt_sms_subscribed = allowed;
+            sendmsg.SmsManagementSubscriptionData = &sms_management;
+        }
+        response = ogs_sbi_build_response(&sendmsg, OGS_SBI_HTTP_STATUS_OK);
+        ogs_assert(response);
+        ogs_subscription_data_free(&subscription_data);
+        return ogs_sbi_server_send_response(stream, response);
     }
 
     if (!subscription_data.ambr.uplink && !subscription_data.ambr.downlink) {

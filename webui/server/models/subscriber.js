@@ -86,6 +86,7 @@ const Subscriber = new Schema({
     }]
   }],
 
+  sms_over_nas: { type: Boolean, default: false },
   access_restriction_data: {
     $type: Number,
     default: 32 // Handover to Non-3GPP Access Not Allowed

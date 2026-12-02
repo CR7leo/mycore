@@ -1319,6 +1319,7 @@ static int on_frame_recv(nghttp2_session *session,
                 break;
             }
 
+            request->peer_addr = (const struct sockaddr *)stream->session->addr;
             if (server->cb(request,
                         OGS_UINT_TO_POINTER(stream->id)) != OGS_OK) {
                 ogs_warn("server callback error");

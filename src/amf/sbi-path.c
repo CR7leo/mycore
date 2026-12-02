@@ -37,6 +37,8 @@ int amf_sbi_open(void)
     ogs_sbi_nf_instance_add_allowed_nf_type(nf_instance, OpenAPI_nf_type_SCP);
     ogs_sbi_nf_instance_add_allowed_nf_type(nf_instance, OpenAPI_nf_type_SMF);
     ogs_sbi_nf_instance_add_allowed_nf_type(nf_instance, OpenAPI_nf_type_AMF);
+    if (ogs_global_conf()->parameter.sms_over_nas)
+        ogs_sbi_nf_instance_add_allowed_nf_type(nf_instance, OpenAPI_nf_type_SMSF);
 
     /* Build NF service information. It will be transmitted to NRF. */
     if (ogs_sbi_nf_service_is_available(OpenAPI_service_name_namf_comm)) {
@@ -47,6 +49,8 @@ int amf_sbi_open(void)
                     service, OGS_SBI_API_V1, OGS_SBI_API_V1_0_0, NULL);
         ogs_sbi_nf_service_add_allowed_nf_type(service, OpenAPI_nf_type_SMF);
         ogs_sbi_nf_service_add_allowed_nf_type(service, OpenAPI_nf_type_AMF);
+        if (ogs_global_conf()->parameter.sms_over_nas)
+            ogs_sbi_nf_service_add_allowed_nf_type(service, OpenAPI_nf_type_SMSF);
     }
 
     /* Initialize NRF NF Instance */
@@ -55,6 +59,8 @@ int amf_sbi_open(void)
         ogs_sbi_nf_fsm_init(nf_instance);
 
     /* Setup Subscription-Data */
+    if (ogs_global_conf()->parameter.sms_over_nas)
+        ogs_sbi_subscription_spec_add(OpenAPI_nf_type_NULL, OpenAPI_service_name_nsmsf_sms);
     ogs_sbi_subscription_spec_add(
             OpenAPI_nf_type_SEPP, OpenAPI_service_name_NULL);
     ogs_sbi_subscription_spec_add(

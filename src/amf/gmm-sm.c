@@ -17,6 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "sms-path.h"
 #include "ngap-handler.h"
 #include "gmm-handler.h"
 #include "gmm-build.h"
@@ -220,6 +221,7 @@ void gmm_state_de_registered(ogs_fsm_t *s, amf_event_t *e)
             break;
 
         case AMF_TIMER_IMPLICIT_DEREGISTRATION:
+            amf_sms_deactivate(amf_ue);
 
             /*
              * TS 24.501
@@ -942,6 +944,10 @@ void gmm_state_registered(ogs_fsm_t *s, amf_event_t *e)
                 AMF_UE_CLEAR_N2_TRANSFER(
                         amf_ue, pdu_session_resource_setup_request);
                 AMF_UE_CLEAR_5GSM_MESSAGE(amf_ue);
+                if (amf_ue->sms_pending) {
+                    ogs_pkbuf_free(amf_ue->sms_pending);
+                    amf_ue->sms_pending = NULL;
+                }
                 CLEAR_AMF_UE_TIMER(amf_ue->t3513);
 
             } else {
@@ -1041,6 +1047,7 @@ void gmm_state_registered(ogs_fsm_t *s, amf_event_t *e)
             break;
 
         case AMF_TIMER_IMPLICIT_DEREGISTRATION:
+            amf_sms_deactivate(amf_ue);
 
             /*
              * TS 24.501
@@ -3115,8 +3122,10 @@ void gmm_state_initial_context_setup(ogs_fsm_t *s, amf_event_t *e)
                      * 5. We should clear N2 transfer
                      *    (PDUSessionResourceSetupRequest)
                      */
-                    AMF_UE_CLEAR_N2_TRANSFER(
-                            amf_ue, pdu_session_resource_setup_request);
+                    if (!amf_ue->sms_xact) {
+                        AMF_UE_CLEAR_N2_TRANSFER(
+                                amf_ue, pdu_session_resource_setup_request);
+                    }
 
                     if (!amf_ue->next.m_tmsi)
                         OGS_FSM_TRAN(s, &gmm_state_registered);

@@ -17,6 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "sms-path.h"
 #include "ngap-path.h"
 #include "ngap-build.h"
 #include "gmm-build.h"
@@ -89,6 +90,8 @@ int nas_5gs_send_registration_accept(amf_ue_t *amf_ue)
         ogs_error("[%s] NG context has already been removed", amf_ue->supi);
         return OGS_NOTFOUND;
     }
+
+    if (amf_sms_wait_for_activation(amf_ue)) return OGS_OK;
 
     ogs_debug("[%s] Registration accept", amf_ue->supi);
 
@@ -302,6 +305,7 @@ int nas_5gs_send_service_accept(amf_ue_t *amf_ue)
         }
     }
 
+    if (rv == OGS_OK) amf_sms_flush(amf_ue);
     return rv;
 }
 

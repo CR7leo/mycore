@@ -17,6 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "sms-path.h"
 #include "ngap-path.h"
 
 static amf_context_t self;
@@ -1708,6 +1709,7 @@ void amf_ue_remove(amf_ue_t *amf_ue)
 
     ogs_assert(amf_ue);
 
+    if (amf_ue->sms_pending) ogs_pkbuf_free(amf_ue->sms_pending);
     ogs_list_remove(&self.amf_ue_list, amf_ue);
 
     amf_ue_fsm_fini(amf_ue);
@@ -2636,6 +2638,8 @@ bool amf_paging_ongoing(amf_ue_t *amf_ue)
     amf_sess_t *sess = NULL;
 
     ogs_assert(amf_ue);
+
+    if (amf_ue->sms_pending) return true;
 
     ogs_list_for_each(&amf_ue->sess_list, sess) {
         if (sess->paging.ongoing == true)

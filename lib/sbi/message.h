@@ -91,6 +91,9 @@ extern "C" {
 
 #define OGS_SBI_RESOURCE_NAME_AM_DATA               "am-data"
 #define OGS_SBI_RESOURCE_NAME_SM_DATA               "sm-data"
+#define OGS_SBI_RESOURCE_NAME_SMSF_3GPP_ACCESS "smsf-3gpp-access"
+#define OGS_SBI_RESOURCE_NAME_SMS_DATA "sms-data"
+#define OGS_SBI_RESOURCE_NAME_SMS_MNG_DATA "sms-mng-data"
 #define OGS_SBI_RESOURCE_NAME_SMF_SELECT_DATA       "smf-select-data"
 #define OGS_SBI_RESOURCE_NAME_UE_CONTEXT_IN_SMF_DATA "ue-context-in-smf-data"
 #define OGS_SBI_RESOURCE_NAME_NSSAI                 "nssai"
@@ -487,6 +490,8 @@ typedef struct ogs_sbi_message_s {
         char *content_encoding;
         char *content_type;
         char *location;
+        char *smsf_generation;
+        char *etag;
         char *cache_control;
 
         struct {
@@ -559,6 +564,10 @@ typedef struct ogs_sbi_message_s {
     OpenAPI_nssai_t *Nssai;
     OpenAPI_access_and_mobility_subscription_data_t
         *AccessAndMobilitySubscriptionData;
+    OpenAPI_smsf_registration_t *SmsfRegistration;
+    cJSON *NsmsfBody;
+    OpenAPI_sms_subscription_data_t *SmsSubscriptionData;
+    OpenAPI_sms_management_subscription_data_t *SmsManagementSubscriptionData;
     OpenAPI_smf_selection_subscription_data_t *SmfSelectionSubscriptionData;
     OpenAPI_ue_context_in_smf_data_t *UeContextInSmfData;
     OpenAPI_sm_context_create_data_t *SmContextCreateData;
@@ -642,6 +651,9 @@ typedef struct ogs_sbi_request_s {
     struct {
         ogs_poll_t *write;
     } poll;
+
+    /* Transport peer, borrowed for the lifetime of the inbound stream. */
+    const struct sockaddr *peer_addr;
 } ogs_sbi_request_t;
 
 typedef struct ogs_sbi_response_s {

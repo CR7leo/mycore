@@ -46,6 +46,7 @@ typedef struct ogs_global_conf_s {
         int no_udm;
         int no_pcf;
         int no_nssf;
+        bool sms_over_nas;
         int no_bsf;
         int no_udr;
         int no_sepp;

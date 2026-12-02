@@ -17,6 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "sms-path.h"
 #include "sbi-path.h"
 #include "ngap-path.h"
 #include "nas-path.h"
@@ -335,6 +336,7 @@ void amf_state_operational(ogs_fsm_t *s, amf_event_t *e)
                 sbi_message.h.service.name);
         switch (service_name_id) {
         case OpenAPI_service_name_nudm_sdm:
+        case OpenAPI_service_name_nsmsf_sms:
         case OpenAPI_service_name_nnssf_nsselection:
             api_version = OGS_SBI_API_V2;
             break;
@@ -484,6 +486,7 @@ void amf_state_operational(ogs_fsm_t *s, amf_event_t *e)
             END
             break;
 
+        case OpenAPI_service_name_nsmsf_sms:
         case OpenAPI_service_name_nausf_auth:
         case OpenAPI_service_name_nudm_uecm:
         case OpenAPI_service_name_nudm_sdm:
@@ -502,6 +505,7 @@ void amf_state_operational(ogs_fsm_t *s, amf_event_t *e)
                 break;
             }
 
+            if (amf_sms_complete(sbi_xact, &sbi_message)) break;
             state = sbi_xact->state;
 
             sbi_object_id = sbi_xact->sbi_object_id;

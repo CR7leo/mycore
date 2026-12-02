@@ -1,0 +1,51 @@
+{
+  "home": "46088",
+  "n26": false,
+  "architecture": "linux/amd64",
+  "contract": "private SMSC v1.0.0 HTTPS/mTLS",
+  "status": "隔离组合通过；真机及现场部署待验收",
+  "components": {
+    "open5gs": {
+      "runtimeSourceTree": "f13c7a0733056cfe5959011ff5d08afda5475bcd",
+      "matrixFixtureTree": "18054b76a51c5d4b17761e9c3dd9112ca74c3c9d",
+      "smsfdPath": "4g5g-hr-troubleshooting/captures/smsf-centre-v1/open5gs-smsfd",
+      "runtimeSHA256": {
+        "src/nrf/open5gs-nrfd": "5dc4b74b4cc2ffa1c899a9cb38ed131c64d9f28f37ef1121d908570af02df432",
+        "src/scp/open5gs-scpd": "1662f7741c7c775a988f77e1c0c95787c7a170f213c92af62af5d3e437f74b33",
+        "src/udr/open5gs-udrd": "496ee8c5d7e0add8ef40875ecb516a1c49c9774e586cd1da7025572f6ed9ef21",
+        "src/udm/open5gs-udmd": "7c2c0582bb23468f4c7f69b7623bf0ef42c669630630a593129867c4bbb6acec",
+        "src/ausf/open5gs-ausfd": "91e128cecb79603772be90e2d5bffb3d880bc47635b2d69fb553fdd093ee89b9",
+        "src/pcf/open5gs-pcfd": "272328400a4480a0490f93551689e543c5468f4e0ed2265594bcef8fe721d56b",
+        "src/amf/open5gs-amfd": "8594e6a6ba3912e281b638bbc3b41d2f82e4c65e13258fc6aae1fcd1cced42ab",
+        "src/smsf/open5gs-smsfd": "b71e3d5dff8cb9d6bbbd5b8c4b5986e874cd519fbc1ab88f0ee318a3a7e9915e",
+        "lib/sbi/libogssbi.so": "dd9951552c3a6ebe367e17bd800aa9b9a2f09d1fb8a148943da95e30b88784b4",
+        "lib/dbi/libogsdbi.so": "b8ebbb95be94f159b6be73fd3a1e6a85db927b2200e360b6c7ea0200d59de490",
+        "tests/nas-sms/nas-sms-radio": "3b27356a39ee827a565f733df5ee7bf9f03ef21c69880798a692fa8f515579d1"
+      },
+      "smsfDatabase": "MongoDB 7.0.40 / SMSF 专库 / schema 1"
+    },
+    "smsc": {
+      "sourceTree": "51778cbdc1b483fd14358b5af09e0a871b9fc75f",
+      "path": "4g5g-hr-troubleshooting/captures/sms-architecture/smscd",
+      "sha256": "cba79fad9f90260d2c86ee96a86f1a146b982f767775d0b02af1b5c21f0bd52f",
+      "database": "PostgreSQL 18.7 / smsc schema 1"
+    },
+    "ipSmGw": {
+      "sourceTree": "d91e10bc8d0f2e83b14844dfcaac9a646d3de31f",
+      "path": "4g5g-hr-troubleshooting/captures/sms-wp5/ip-sm-gw.tar",
+      "sha256": "9f9c071fd657757c3b51bd6ab8560426e92424fd464a81ca0d2b65a6b4cf4d32",
+      "gwbridgeSHA256": "ca32c7672aec9bb933ad6612ea3ca52f246a13618683b256b55fccf592b0d678",
+      "kamailio": "6.0.6",
+      "runtimeImageId": "sha256:f28489656ff0df0a3ee387f3b1b339535339f44a722bf289e88f75a6dc6e835f",
+      "database": "PostgreSQL 18.7 / 网关专库 / gw schema 2"
+    }
+  },
+  "compatibility": {
+    "previousGatewaySchema": 1,
+    "upgrade": "gwbridge -init-db；事务升级到 2，已存在的旧输入保留未知 CSeq",
+    "handoff": "共享 SQLite 的证据副本；先冻结，可唯一归因的未发 MT 保留原 token 映射与期限，其余归旧侧排空",
+    "rollback": "先冻结新受理，保留新增业务和在途事件；核账后回写原 IMS 提交与受理回复，旧侧恢复受理",
+    "siteValidated": false,
+    "deliveryPackageRebuilt": false
+  }
+}

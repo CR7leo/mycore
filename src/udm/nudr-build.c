@@ -120,6 +120,22 @@ ogs_sbi_request_t *udm_nudr_dr_build_update_authentication_status(
     return request;
 }
 
+ogs_sbi_request_t *udm_nudr_dr_build_smsf_registration(udm_ue_t *ue, void *data)
+{
+    ogs_sbi_message_t *request = data;
+    ogs_sbi_message_t msg = {0};
+    msg.h.method = request->h.method;
+    msg.h.service.name = OpenAPI_service_name_ToString(OpenAPI_service_name_nudr_dr);
+    msg.h.api.version = (char *)OGS_SBI_API_V1;
+    msg.h.resource.component[0] = (char *)OGS_SBI_RESOURCE_NAME_SUBSCRIPTION_DATA;
+    msg.h.resource.component[1] = ue->supi;
+    msg.h.resource.component[2] = (char *)OGS_SBI_RESOURCE_NAME_CONTEXT_DATA;
+    msg.h.resource.component[3] = (char *)OGS_SBI_RESOURCE_NAME_SMSF_3GPP_ACCESS;
+    msg.http.smsf_generation = request->http.smsf_generation;
+    msg.SmsfRegistration = request->SmsfRegistration;
+    return ogs_sbi_build_request(&msg);
+}
+
 ogs_sbi_request_t *udm_nudr_dr_build_update_amf_context(
         udm_ue_t *udm_ue, void *data)
 {

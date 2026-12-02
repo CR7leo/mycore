@@ -1165,6 +1165,20 @@ char *hss_cx_download_user_data(
         }
 
         if (self.sms_over_ims) {
+            /* Third-party registration for contacts advertising SMS over IP. */
+            if (ogs_global_conf()->parameter.sms_over_nas) {
+                user_data = ogs_mstrcatf(user_data,
+                    "<InitialFilterCriteria><Priority>3</Priority><TriggerPoint>"
+                    "<ConditionTypeCNF>1</ConditionTypeCNF>"
+                    "<SPT><ConditionNegated>0</ConditionNegated><Group>0</Group>"
+                    "<Method>REGISTER</Method></SPT>"
+                    "<SPT><ConditionNegated>0</ConditionNegated><Group>1</Group>"
+                    "<SIPHeader><Header>Contact</Header><Content>g[.]3gpp[.]smsip</Content>"
+                    "</SIPHeader></SPT></TriggerPoint><ApplicationServer>"
+                    "<ServerName>%s</ServerName><DefaultHandling>0</DefaultHandling>"
+                    "</ApplicationServer></InitialFilterCriteria>", self.sms_over_ims);
+                ogs_assert(user_data);
+            }
             user_data = ogs_mstrcatf(user_data, "%s",
                         ogs_diam_cx_xml_ifc_s);
             ogs_assert(user_data);

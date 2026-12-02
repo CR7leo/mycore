@@ -67,6 +67,7 @@ ogs_pkbuf_t *gmm_build_registration_accept(amf_ue_t *amf_ue)
     /* Registration Result */
     registration_result->length = 1;
     registration_result->value = amf_ue->nas.access_type;
+    registration_result->sms_over_nas_transport_allowed = amf_ue->sms_allowed;
 
     /* Set GUTI */
     if (amf_ue->next.m_tmsi) {
@@ -613,11 +614,10 @@ ogs_pkbuf_t *gmm_build_configuration_update_command(
     return nas_5gs_security_encode(amf_ue, &message);
 }
 
-ogs_pkbuf_t *gmm_build_dl_nas_transport(amf_sess_t *sess,
+static ogs_pkbuf_t *build_dl_transport(amf_ue_t *amf_ue, uint8_t psi,
         uint8_t payload_container_type, ogs_pkbuf_t *payload_container,
         ogs_nas_5gmm_cause_t cause, uint8_t backoff_time)
 {
-    amf_ue_t *amf_ue = NULL;
     ogs_pkbuf_t *gmmbuf = NULL;
 
     ogs_nas_5gs_message_t message;
@@ -628,8 +628,6 @@ ogs_pkbuf_t *gmm_build_dl_nas_transport(amf_sess_t *sess,
     ogs_nas_5gmm_cause_t *gmm_cause = NULL;
     ogs_nas_gprs_timer_3_t *back_off_timer_value = NULL;
 
-    ogs_assert(sess);
-    amf_ue = amf_ue_find_by_id(sess->amf_ue_id);
     ogs_assert(amf_ue);
     ogs_assert(payload_container_type);
     ogs_assert(payload_container);
@@ -655,9 +653,11 @@ ogs_pkbuf_t *gmm_build_dl_nas_transport(amf_sess_t *sess,
     dl_nas_transport->payload_container.length = payload_container->len;
     dl_nas_transport->payload_container.buffer = payload_container->data;
 
-    dl_nas_transport->presencemask |=
-        OGS_NAS_5GS_DL_NAS_TRANSPORT_PDU_SESSION_ID_PRESENT;
-    *pdu_session_id = sess->psi;
+    if (psi) {
+        dl_nas_transport->presencemask |=
+            OGS_NAS_5GS_DL_NAS_TRANSPORT_PDU_SESSION_ID_PRESENT;
+        *pdu_session_id = psi;
+    }
 
     if (cause) {
         dl_nas_transport->presencemask |=
@@ -678,6 +678,19 @@ ogs_pkbuf_t *gmm_build_dl_nas_transport(amf_sess_t *sess,
     ogs_pkbuf_free(payload_container);
 
     return gmmbuf;
+}
+
+ogs_pkbuf_t *gmm_build_dl_sms(amf_ue_t *ue, ogs_pkbuf_t *pdu)
+{
+    return build_dl_transport(ue, 0, OGS_NAS_PAYLOAD_CONTAINER_SMS, pdu, 0, 0);
+}
+
+ogs_pkbuf_t *gmm_build_dl_nas_transport(amf_sess_t *sess,
+        uint8_t type, ogs_pkbuf_t *payload, ogs_nas_5gmm_cause_t cause, uint8_t backoff)
+{
+    ogs_assert(sess);
+    return build_dl_transport(amf_ue_find_by_id(sess->amf_ue_id), sess->psi,
+            type, payload, cause, backoff);
 }
 
 ogs_pkbuf_t *gmm_build_status(amf_ue_t *amf_ue, ogs_nas_5gmm_cause_t cause)

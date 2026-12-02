@@ -17,6 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "sms-path.h"
 #include "sbi-path.h"
 #include "nas-path.h"
 #include "ngap-path.h"
@@ -202,6 +203,7 @@ void amf_nnrf_handle_nf_discover(
     nf_instance = ogs_sbi_nf_instance_find_by_discovery_param(
                     target_nf_type, requester_nf_type, discovery_option);
     if (!nf_instance) {
+        if (amf_sms_complete(xact, NULL)) return;
         ogs_sbi_xact_remove(xact);
 
         switch(sbi_object->type) {
@@ -263,6 +265,7 @@ void amf_nnrf_handle_failed_amf_discovery(
     amf_sess_t *sess = NULL;
 
     ogs_assert(sbi_xact);
+    if (amf_sms_complete(sbi_xact, NULL)) return;
     sbi_object = sbi_xact->sbi_object;
     ogs_assert(sbi_object);
     service_name = sbi_xact->service_name;

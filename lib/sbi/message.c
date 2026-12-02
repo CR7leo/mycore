@@ -113,6 +113,13 @@ void ogs_sbi_message_free(ogs_sbi_message_t *message)
     if (message->Amf3GppAccessRegistrationModification)
         OpenAPI_amf3_gpp_access_registration_modification_free(
                 message->Amf3GppAccessRegistrationModification);
+    cJSON_Delete(message->NsmsfBody);
+    if (message->SmsfRegistration)
+        OpenAPI_smsf_registration_free(message->SmsfRegistration);
+    if (message->SmsSubscriptionData)
+        OpenAPI_sms_subscription_data_free(message->SmsSubscriptionData);
+    if (message->SmsManagementSubscriptionData)
+        OpenAPI_sms_management_subscription_data_free(message->SmsManagementSubscriptionData);
     if (message->SmfRegistration)
         OpenAPI_smf_registration_free(message->SmfRegistration);
     if (message->ProvisionedDataSets)
@@ -845,6 +852,9 @@ ogs_sbi_request_t *ogs_sbi_build_request(ogs_sbi_message_t *message)
         return NULL;
     }
 
+    if (message->http.smsf_generation)
+        ogs_sbi_header_set(request->http.headers, "x-open5gs-smsf-generation",
+                           message->http.smsf_generation);
     if (message->http.accept) {
         ogs_sbi_header_set(request->http.headers, OGS_SBI_ACCEPT,
                 message->http.accept);
@@ -1295,15 +1305,15 @@ int ogs_sbi_parse_request(
          *  Each header field consists of a name followed by a colon (":")
          *  and the field value. Field names are case-insensitive.
          */
-        if (!ogs_strcasecmp(ogs_hash_this_key(hi), OGS_SBI_ACCEPT_ENCODING)) {
+        if (!ogs_strcasecmp(ogs_hash_this_key(hi), "x-open5gs-smsf-generation")) {
+            message->http.smsf_generation = ogs_hash_this_val(hi);
+        } else if (!ogs_strcasecmp(ogs_hash_this_key(hi), OGS_SBI_ACCEPT_ENCODING)) {
             message->http.content_encoding = ogs_hash_this_val(hi);
-        } else if (!ogs_strcasecmp(
-                    ogs_hash_this_key(hi), OGS_SBI_CONTENT_TYPE)) {
+        } else if (!ogs_strcasecmp(ogs_hash_this_key(hi), OGS_SBI_CONTENT_TYPE)) {
             message->http.content_type = ogs_hash_this_val(hi);
         } else if (!ogs_strcasecmp(ogs_hash_this_key(hi), OGS_SBI_ACCEPT)) {
             message->http.accept = ogs_hash_this_val(hi);
-        } else if (!ogs_strcasecmp(ogs_hash_this_key(hi),
-                    OGS_SBI_CUSTOM_CALLBACK)) {
+        } else if (!ogs_strcasecmp(ogs_hash_this_key(hi), OGS_SBI_CUSTOM_CALLBACK)) {
             message->http.custom.callback = ogs_hash_this_val(hi);
         }
     }
@@ -1337,6 +1347,8 @@ int ogs_sbi_parse_response(
             message->http.content_type = ogs_hash_this_val(hi);
         } else if (!ogs_strcasecmp(ogs_hash_this_key(hi), OGS_SBI_LOCATION)) {
             message->http.location = ogs_hash_this_val(hi);
+        } else if (!ogs_strcasecmp(ogs_hash_this_key(hi), "etag")) {
+            message->http.etag = ogs_hash_this_val(hi);
         }
     }
 
@@ -1535,6 +1547,14 @@ static char *build_json(ogs_sbi_message_t *message)
         item = OpenAPI_amf3_gpp_access_registration_modification_convertToJSON(
                 message->Amf3GppAccessRegistrationModification);
         ogs_assert(item);
+    } else if (message->NsmsfBody) {
+        item = cJSON_Duplicate(message->NsmsfBody, true);
+    } else if (message->SmsfRegistration) {
+        item = OpenAPI_smsf_registration_convertToJSON(message->SmsfRegistration);
+    } else if (message->SmsSubscriptionData) {
+        item = OpenAPI_sms_subscription_data_convertToJSON(message->SmsSubscriptionData);
+    } else if (message->SmsManagementSubscriptionData) {
+        item = OpenAPI_sms_management_subscription_data_convertToJSON(message->SmsManagementSubscriptionData);
     } else if (message->SmfRegistration) {
         item = OpenAPI_smf_registration_convertToJSON(message->SmfRegistration);
         ogs_assert(item);
@@ -2040,6 +2060,10 @@ static int parse_json(ogs_sbi_message_t *message,
                     END
                     break;
 
+                CASE(OGS_SBI_RESOURCE_NAME_SMSF_3GPP_ACCESS)
+                    message->SmsfRegistration = OpenAPI_smsf_registration_parseFromJSON(item);
+                    if (!message->SmsfRegistration) rv = OGS_ERROR;
+                    break;
                 CASE(OGS_SBI_RESOURCE_NAME_SMF_REGISTRATIONS)
                     if (message->res_status < 300) {
                         message->SmfRegistration =
@@ -2096,6 +2120,22 @@ static int parse_json(ogs_sbi_message_t *message,
                 }
                 break;
 
+            CASE(OGS_SBI_RESOURCE_NAME_SMS_DATA)
+                if (message->res_status == OGS_SBI_HTTP_STATUS_OK) {
+                    message->SmsSubscriptionData =
+                        OpenAPI_sms_subscription_data_parseFromJSON(item);
+                    if (!message->SmsSubscriptionData)
+                        rv = OGS_ERROR;
+                }
+                break;
+            CASE(OGS_SBI_RESOURCE_NAME_SMS_MNG_DATA)
+                if (message->res_status == OGS_SBI_HTTP_STATUS_OK) {
+                    message->SmsManagementSubscriptionData =
+                        OpenAPI_sms_management_subscription_data_parseFromJSON(item);
+                    if (!message->SmsManagementSubscriptionData)
+                        rv = OGS_ERROR;
+                }
+                break;
             CASE(OGS_SBI_RESOURCE_NAME_SMF_SELECT_DATA)
                 if (message->res_status < 300) {
                     message->SmfSelectionSubscriptionData =
@@ -2224,6 +2264,10 @@ static int parse_json(ogs_sbi_message_t *message,
                                     message->res_status);
                         }
                         break;
+                    CASE(OGS_SBI_RESOURCE_NAME_SMSF_3GPP_ACCESS)
+                        message->SmsfRegistration = OpenAPI_smsf_registration_parseFromJSON(item);
+                        if (!message->SmsfRegistration) rv = OGS_ERROR;
+                        break;
                     CASE(OGS_SBI_RESOURCE_NAME_SMF_REGISTRATIONS)
                         if (message->res_status < 300) {
                             message->SmfRegistration =
@@ -2277,6 +2321,22 @@ static int parse_json(ogs_sbi_message_t *message,
                             }
                             break;
 
+                        CASE(OGS_SBI_RESOURCE_NAME_SMS_DATA)
+                            if (message->res_status == OGS_SBI_HTTP_STATUS_OK) {
+                                message->SmsSubscriptionData =
+                                    OpenAPI_sms_subscription_data_parseFromJSON(item);
+                                if (!message->SmsSubscriptionData)
+                                    rv = OGS_ERROR;
+                            }
+                            break;
+                        CASE(OGS_SBI_RESOURCE_NAME_SMS_MNG_DATA)
+                            if (message->res_status == OGS_SBI_HTTP_STATUS_OK) {
+                                message->SmsManagementSubscriptionData =
+                                    OpenAPI_sms_management_subscription_data_parseFromJSON(item);
+                                if (!message->SmsManagementSubscriptionData)
+                                    rv = OGS_ERROR;
+                            }
+                            break;
                         CASE(OGS_SBI_RESOURCE_NAME_SMF_SELECTION_SUBSCRIPTION_DATA)
                             if (message->res_status < 300) {
                                 message->SmfSelectionSubscriptionData =
@@ -2653,6 +2713,11 @@ static int parse_json(ogs_sbi_message_t *message,
             END
             break;
 
+        case OpenAPI_service_name_nsmsf_sms:
+            if (cJSON_IsObject(item))
+                message->NsmsfBody = cJSON_Duplicate(item, true);
+            if (!message->NsmsfBody) rv = OGS_ERROR;
+            break;
         case OpenAPI_service_name_namf_comm:
             SWITCH(message->h.resource.component[0])
             CASE(OGS_SBI_RESOURCE_NAME_UE_CONTEXTS)
@@ -3267,6 +3332,7 @@ static int on_part_data(
     if (data->num_of_part < OGS_SBI_MAX_NUM_OF_PART && at && length) {
         SWITCH(data->part[data->num_of_part].content_type)
         CASE(OGS_SBI_CONTENT_JSON_TYPE)
+        CASE("application/vnd.3gpp.sms")
         CASE(OGS_SBI_CONTENT_5GNAS_TYPE)
         CASE(OGS_SBI_CONTENT_NGAP_TYPE)
             size_t offset = 0;
@@ -3426,6 +3492,7 @@ cleanup:
 
             break;
 
+        CASE("application/vnd.3gpp.sms")
         CASE(OGS_SBI_CONTENT_5GNAS_TYPE)
         CASE(OGS_SBI_CONTENT_NGAP_TYPE)
             http->part[http->num_of_part].content_id =

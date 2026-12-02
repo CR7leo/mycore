@@ -1,0 +1,184 @@
+openapi: 3.1.0
+info:
+  title: Private SMSC gateway contract
+  version: 1.0.0
+servers:
+  - url: https://smsc.invalid/v1
+security: [{GatewayCertificate: []}]
+paths:
+  /{homePlmn}/submissions:
+    parameters: &homeParams
+      - name: homePlmn
+        in: path
+        required: true
+        schema: {type: string, pattern: '^[0-9]{5,6}$'}
+    post:
+      operationId: submit
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Submission'}}}}
+      responses:
+        '200': {description: Durable acceptance including replay, content: {application/json: {schema: {$ref: '#/components/schemas/Accepted'}}}}
+        default: &errorResponse {description: Rejected request, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /{homePlmn}/claims:
+    parameters: *homeParams
+    post:
+      operationId: claim
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Claim'}}}}
+      responses:
+        '200': {description: Assigned attempt or reconciliation instruction, content: {application/json: {schema: {$ref: '#/components/schemas/Assignment'}}}}
+        '204': {description: No eligible work for this poll}
+        default: *errorResponse
+  /{homePlmn}/results:
+    parameters: *homeParams
+    post:
+      operationId: result
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Event'}}}}
+      responses:
+        '200': {description: Event receipt, content: {application/json: {schema: {$ref: '#/components/schemas/Receipt'}}}}
+        default: *errorResponse
+  /{homePlmn}/reachability:
+    parameters: *homeParams
+    post:
+      operationId: reachability
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Reachability'}}}}
+      responses:
+        '200': {description: Source version receipt, content: {application/json: {schema: {$ref: '#/components/schemas/Receipt'}}}}
+        default: *errorResponse
+  /{homePlmn}/lookup:
+    parameters: *homeParams
+    post:
+      operationId: lookup
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Lookup'}}}}
+      responses:
+        '200': {description: Redacted accounting view, content: {application/json: {schema: {$ref: '#/components/schemas/Record'}}}}
+        default: *errorResponse
+components:
+  securitySchemes:
+    GatewayCertificate: {type: mutualTLS}
+  schemas:
+    Id: &id {type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._:-]+$'}
+    Time: &time {type: string, format: date-time}
+    Domain: &domain {type: string, enum: [ims, nas]}
+    Hex: &hex {type: string, pattern: '^(?:[0-9a-f]{2}){1,255}$'}
+    Address: &address
+      type: object
+      additionalProperties: false
+      required: [digits, ton, npi]
+      properties:
+        digits: {type: string, pattern: '^[0-9]{1,15}$'}
+        ton: {type: integer, minimum: 0, maximum: 7}
+        npi: {type: integer, minimum: 0, maximum: 15}
+    Submission:
+      type: object
+      additionalProperties: false
+      required: [submissionKey, sender, scAddress, submitTpdu]
+      properties:
+        submissionKey: *id
+        sender: *address
+        scAddress: *address
+        submitTpdu: *hex
+    Accepted:
+      type: object
+      required: [messageId, acceptedAt]
+      properties: {messageId: *id, acceptedAt: *time}
+    Claim:
+      type: object
+      additionalProperties: false
+      required: [claimId]
+      properties: {claimId: *id}
+    Assignment:
+      type: object
+      required: [messageId, roundId, attemptId, gatewayId, domain, recipient, scAddress, mtTpdu, expiresAt, leaseUntil, version, action]
+      properties:
+        messageId: *id
+        roundId: *id
+        attemptId: *id
+        gatewayId: *id
+        domain: *domain
+        recipient: *address
+        scAddress: *address
+        mtTpdu: *hex
+        expiresAt: *time
+        leaseUntil: *time
+        version: &version {type: integer, minimum: 1}
+        action: {enum: [dispatch, reconcile]}
+    Event:
+      type: object
+      additionalProperties: false
+      required: [messageId, attemptId, eventId, version, domain, transactionId, stage, occurredAt]
+      properties:
+        messageId: *id
+        attemptId: *id
+        eventId: *id
+        version: *version
+        domain: *domain
+        transactionId: *id
+        occurredAt: *time
+        stage: &stage {enum: [dispatched, http_2xx, sip_2xx, cp_ack, rp_ack, rp_error, not_sent, unknown]}
+        cause: {type: integer, minimum: 0, maximum: 127}
+        reason: &reason {enum: [unreachable, transport_failure, timeout, restart, reconciliation]}
+      allOf:
+        - if: {properties: {stage: {const: rp_error}}}
+          then: {required: [cause]}
+          else: {not: {required: [cause]}}
+        - if: {properties: {stage: {enum: [not_sent, unknown]}}}
+          then: {required: [reason]}
+          else: {not: {required: [reason]}}
+        - if: {properties: {stage: {const: sip_2xx}}}
+          then: {properties: {domain: {const: ims}}}
+        - if: {properties: {stage: {const: cp_ack}}}
+          then: {properties: {domain: {const: nas}}}
+    Receipt:
+      type: object
+      required: [disposition]
+      properties: {disposition: {enum: [applied, recorded, duplicate]}}
+    Reachability:
+      type: object
+      additionalProperties: false
+      required: [subscriber, domain, version, state, validUntil, reason]
+      properties:
+        subscriber: *address
+        domain: *domain
+        version: *version
+        state: {enum: [registered, deregistered, unknown]}
+        validUntil: *time
+        reason: {enum: [registration, deregistration, memory_available, reconciliation]}
+    Lookup:
+      type: object
+      additionalProperties: false
+      properties: {submissionKey: *id, sender: *address, messageId: *id, attemptId: *id}
+      oneOf:
+        - {required: [submissionKey, sender], maxProperties: 2}
+        - {required: [messageId], maxProperties: 1}
+        - {required: [attemptId], maxProperties: 1}
+    Record:
+      type: object
+      additionalProperties: false
+      required: [messageId, acceptedAt, state, attempts, reportId]
+      properties:
+        messageId: *id
+        acceptedAt: *time
+        state: {enum: [queued, in_flight, unknown, retry_pending, delivered, failed, expired]}
+        attempts:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [roundId, attemptId, gatewayId, domain, events]
+            properties:
+              roundId: *id
+              attemptId: *id
+              gatewayId: *id
+              domain: *domain
+              events:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [eventId, stage, occurredAt, version]
+                  properties: {eventId: *id, stage: *stage, occurredAt: *time, version: *version, cause: {type: integer, minimum: 0, maximum: 127}, reason: *reason}
+        reportId: {type: [string, 'null']}
+    Error:
+      type: object
+      required: [code]
+      properties:
+        code: {enum: [invalid_request, unauthenticated, forbidden, not_found, key_conflict, stale_lease, transaction_conflict, invalid_tpdu, invalid_sc, unsupported, temporarily_unavailable]}

@@ -853,6 +853,7 @@ typedef struct ogs_subscription_data_s {
     uint32_t                access_restriction_data;
 #define OGS_SUBSCRIBER_STATUS_SERVICE_GRANTED                   0
 #define OGS_SUBSCRIBER_STATUS_OPERATOR_DETERMINED_BARRING       1
+    bool                    sms_over_nas;
     uint32_t                subscriber_status;
 #define OGS_OP_DET_BARRING_ALL_PS_BARRED                                            (1<<0)
 #define OGS_OP_DET_BARRING_ROAM_ACC_HPLMN_AP_BARRED                                 (1<<1)

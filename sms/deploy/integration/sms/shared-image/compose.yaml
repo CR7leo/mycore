@@ -1,0 +1,137 @@
+name: wp5-vm1-46088-check
+
+x-common: &common
+  image: open5gs-sms/46088-shared:wp5-20261202
+  platform: linux/amd64
+  pull_policy: never
+  restart: "no"
+  read_only: true
+  tmpfs: ["/tmp:exec,mode=1777", /run, /var/lib/postgresql]
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "2"}
+
+x-role: &role
+  <<: *common
+  user: "10001:10001"
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  network_mode: service:namespace
+
+x-core: &core
+  <<: *role
+  volumes: [core:/settings/core:ro]
+  depends_on:
+    mongodb: {condition: service_healthy}
+    db-init: {condition: service_completed_successfully}
+    scp: {condition: service_started}
+
+services:
+  namespace:
+    <<: *common
+    network_mode: none
+    command: [namespace]
+  init:
+    <<: *common
+    network_mode: none
+    command: [init]
+    environment: {WP5_ROUND: "${WP5_ROUND:-check01}"}
+    volumes: [admin:/settings/admin, pgsecret:/settings/pg, core:/settings/core, nas:/settings/nas, centre:/settings/centre, gw:/settings/gw, checks:/checks]
+  mongodb:
+    <<: *common
+    network_mode: service:namespace
+    command: [mongodb, --bind_ip, "127.0.0.1", --dbpath, /data/db, --nounixsocket]
+    volumes: [mongodata:/data/db]
+    healthcheck:
+      test: ["CMD", "wp5", "mongosh", "--quiet", "--host", "127.0.0.1", "--eval", "quit(db.adminCommand({ping:1}).ok===1?0:1)"]
+      interval: 10s
+      timeout: 8s
+      retries: 12
+      start_period: 15s
+  postgres:
+    <<: *common
+    read_only: false
+    tmpfs: ["/tmp:exec,mode=1777", /run]
+    network_mode: service:namespace
+    depends_on: {init: {condition: service_completed_successfully}}
+    command: [postgres, -c, listen_addresses=127.0.0.1]
+    environment:
+      POSTGRES_PASSWORD_FILE: /settings/pg/password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes: [pgdata:/var/lib/postgresql, pgsecret:/settings/pg:ro]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 3s
+      retries: 25
+  db-init:
+    <<: *common
+    network_mode: service:namespace
+    depends_on: {postgres: {condition: service_healthy}, init: {condition: service_completed_successfully}}
+    command: [db-init]
+    environment: {WP5_ROUND: "${WP5_ROUND:-check01}"}
+    volumes: [admin:/settings/admin:ro, centre:/settings/centre:ro, gw:/settings/gw:ro]
+  smsc:
+    <<: *role
+    command: [smsc, -config, /settings/centre/smsc.json]
+    depends_on: {db-init: {condition: service_completed_successfully}}
+    volumes: [centre:/settings/centre:ro]
+  nrf:
+    <<: *role
+    command: [nrf, -c, /settings/core/core.yaml]
+    volumes: [core:/settings/core:ro]
+    depends_on: {init: {condition: service_completed_successfully}}
+  scp:
+    <<: *role
+    command: [scp, -c, /settings/core/core.yaml]
+    volumes: [core:/settings/core:ro]
+    depends_on: {nrf: {condition: service_started}}
+  udr:
+    <<: *core
+    command: [udr, -c, /settings/core/core.yaml]
+  udm:
+    <<: *core
+    command: [udm, -c, /settings/core/core.yaml]
+  ausf:
+    <<: *core
+    command: [ausf, -c, /settings/core/core.yaml]
+  pcf:
+    <<: *core
+    command: [pcf, -c, /settings/core/core.yaml]
+  amf:
+    <<: *core
+    command: [amf, -c, /settings/core/core.yaml]
+  smsf:
+    <<: *core
+    command: [smsf, -c, /settings/nas/smsf.json]
+    volumes: [nas:/settings/nas:ro]
+  gwbridge:
+    <<: *role
+    command: [gwbridge, -config, /settings/gw/bridge.json]
+    volumes: [gw:/settings/gw:ro]
+    depends_on: {db-init: {condition: service_completed_successfully}}
+  ip-sm-gw:
+    <<: *role
+    command: [ip-sm-gw, -DD, -E, -f, /etc/kamailio/ims-sms/kamailio.cfg]
+    volumes: [gw:/etc/kamailio/ims-sms:ro]
+    depends_on: {db-init: {condition: service_completed_successfully}}
+  radio:
+    <<: *role
+    profiles: [test]
+    command: [radio, -c, /settings/core/core.yaml]
+    volumes: [core:/settings/core:ro, checks:/checks]
+  isc:
+    <<: *role
+    profiles: [test]
+    command: [isc]
+    volumes: [checks:/checks]
+
+volumes:
+  admin: {}
+  pgsecret: {}
+  core: {}
+  nas: {}
+  centre: {}
+  gw: {}
+  checks: {}
+  pgdata: {}
+  mongodata: {}

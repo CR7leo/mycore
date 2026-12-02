@@ -688,6 +688,9 @@ suspend:
     sbi_sess = session_add(server, request, connection);
     ogs_assert(sbi_sess);
 
+    const union MHD_ConnectionInfo *peer = MHD_get_connection_info(
+            connection, MHD_CONNECTION_INFO_CLIENT_ADDRESS);
+    request->peer_addr = peer ? peer->client_addr : NULL;
     ogs_assert(server->cb);
     if (server->cb(request, OGS_UINT_TO_POINTER(sbi_sess->id)) != OGS_OK) {
         ogs_warn("server callback error");

@@ -123,6 +123,20 @@ void udm_ue_state_operational(ogs_fsm_t *s, udm_event_t *e)
             break;
 
         case OpenAPI_service_name_nudm_uecm:
+            if (message->h.resource.component[2] && !message->h.resource.component[3] &&
+                    message->h.resource.component[1] &&
+                    !strcmp(message->h.resource.component[1], OGS_SBI_RESOURCE_NAME_REGISTRATIONS) &&
+                    !strcmp(message->h.resource.component[2], OGS_SBI_RESOURCE_NAME_SMSF_3GPP_ACCESS)) {
+                if ((!strcmp(message->h.method, OGS_SBI_HTTP_METHOD_PUT) && message->SmsfRegistration) ||
+                        !strcmp(message->h.method, OGS_SBI_HTTP_METHOD_DELETE) ||
+                        !strcmp(message->h.method, OGS_SBI_HTTP_METHOD_GET))
+                    udm_ue_sbi_discover_and_send(OpenAPI_service_name_nudr_dr, NULL,
+                            udm_nudr_dr_build_smsf_registration, udm_ue, stream, UDM_SBI_NO_STATE, message);
+                else
+                    ogs_sbi_server_send_error(stream, OGS_SBI_HTTP_STATUS_BAD_REQUEST,
+                            message, "Invalid SMSF registration operation", udm_ue->supi, NULL);
+                break;
+            }
             SWITCH(message->h.method)
             CASE(OGS_SBI_HTTP_METHOD_PUT)
                 SWITCH(message->h.resource.component[1])
@@ -231,6 +245,8 @@ void udm_ue_state_operational(ogs_fsm_t *s, udm_event_t *e)
                 }
                 SWITCH(message->h.resource.component[1])
                 CASE(OGS_SBI_RESOURCE_NAME_AM_DATA)
+                CASE(OGS_SBI_RESOURCE_NAME_SMS_DATA)
+                CASE(OGS_SBI_RESOURCE_NAME_SMS_MNG_DATA)
                 CASE(OGS_SBI_RESOURCE_NAME_SMF_SELECT_DATA)
                 CASE(OGS_SBI_RESOURCE_NAME_SM_DATA)
                     r = udm_ue_sbi_discover_and_send(

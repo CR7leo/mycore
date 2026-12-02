@@ -353,6 +353,10 @@ struct amf_ue_s {
     char            imeisv_bcd[OGS_MAX_IMEISV_BCD_LEN+1];
     ogs_nas_mobile_identity_imeisv_t nas_mobile_identity_imeisv;
 
+    bool sms_requested, sms_checked, sms_allowed;
+    ogs_pool_id_t sms_xact;
+    char sms_etag[40];
+    ogs_pkbuf_t *sms_pending;
     int             num_of_msisdn;
     char            *msisdn[OGS_MAX_NUM_OF_MSISDN];
 

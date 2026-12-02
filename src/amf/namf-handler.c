@@ -17,6 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "sms-path.h"
 #include "namf-handler.h"
 #include "nsmf-handler.h"
 
@@ -64,6 +65,11 @@ int amf_namf_comm_handle_n1_n2_message_transfer(
         ogs_error("No N1N2MessageTransferReqData");
         return OGS_ERROR;
     }
+
+    if (N1N2MessageTransferReqData->n1_message_container &&
+            N1N2MessageTransferReqData->n1_message_container->n1_message_class ==
+                    OpenAPI_n1_message_class_SMS)
+        return amf_sms_downlink(stream, recvmsg);
 
     if (N1N2MessageTransferReqData->is_pdu_session_id == false) {
         ogs_error("No PDU Session Identity");

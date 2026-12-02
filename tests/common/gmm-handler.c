@@ -27,6 +27,7 @@ void testgmm_handle_registration_accept(test_ue_t *test_ue,
 
     ogs_assert(test_ue);
     ogs_assert(registration_accept);
+    test_ue->sms_allowed = registration_accept->registration_result.sms_over_nas_transport_allowed;
 
     pdu_session_status = &registration_accept->pdu_session_status;
     pdu_session_reactivation_result =
@@ -209,6 +210,14 @@ void testgmm_handle_dl_nas_transport(test_ue_t *test_ue,
     test_sess_t *sess = NULL;
     ogs_assert(test_ue);
     ogs_assert(dl_nas_transport);
+    if (dl_nas_transport->payload_container_type.value == OGS_NAS_PAYLOAD_CONTAINER_SMS) {
+        ogs_assert(!(dl_nas_transport->presencemask & OGS_NAS_5GS_DL_NAS_TRANSPORT_PDU_SESSION_ID_PRESENT));
+        test_ue->sms_len = dl_nas_transport->payload_container.length;
+        ogs_assert(test_ue->sms_len <= sizeof(test_ue->sms_buffer));
+        memcpy(test_ue->sms_buffer, dl_nas_transport->payload_container.buffer, test_ue->sms_len);
+        return;
+    }
+
 
     sess = test_sess_find_by_psi(test_ue, dl_nas_transport->pdu_session_id);
     ogs_assert(sess);

@@ -34,7 +34,7 @@ void testgmm_recv(test_ue_t *test_ue, ogs_pkbuf_t *pkbuf)
     switch (message.gmm.h.message_type) {
     case OGS_NAS_5GS_REGISTRATION_ACCEPT:
         testgmm_handle_registration_accept(test_ue,
-                &message.gmm.registration_request);
+                &message.gmm.registration_accept);
         break;
     case OGS_NAS_5GS_REGISTRATION_REJECT:
         break;

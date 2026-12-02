@@ -416,6 +416,14 @@ bool udm_nudr_dr_handle_subscription_context(
 
     ogs_assert(recvmsg);
 
+    if (recvmsg->h.resource.component[3] &&
+            !strcmp(recvmsg->h.resource.component[3], OGS_SBI_RESOURCE_NAME_SMSF_3GPP_ACCESS) &&
+            recvmsg->res_status == OGS_SBI_HTTP_STATUS_OK && recvmsg->SmsfRegistration) {
+        memset(&sendmsg, 0, sizeof(sendmsg));
+        sendmsg.SmsfRegistration = recvmsg->SmsfRegistration;
+        response = ogs_sbi_build_response(&sendmsg, OGS_SBI_HTTP_STATUS_OK);
+        return response && ogs_sbi_server_send_response(stream, response);
+    }
     if (recvmsg->res_status != OGS_SBI_HTTP_STATUS_NO_CONTENT) {
         ogs_error("[%s] HTTP response error [%d]",
             udm_ue->supi, recvmsg->res_status);
@@ -425,6 +433,13 @@ bool udm_nudr_dr_handle_subscription_context(
                 (recvmsg->ProblemDetails) ?
                         recvmsg->ProblemDetails->cause : NULL));
         return false;
+    }
+
+    if (recvmsg->h.resource.component[3] &&
+            !strcmp(recvmsg->h.resource.component[3], OGS_SBI_RESOURCE_NAME_SMSF_3GPP_ACCESS)) {
+        memset(&sendmsg, 0, sizeof(sendmsg));
+        response = ogs_sbi_build_response(&sendmsg, OGS_SBI_HTTP_STATUS_NO_CONTENT);
+        return response && ogs_sbi_server_send_response(stream, response);
     }
 
     SWITCH(recvmsg->h.method)
@@ -712,6 +727,30 @@ bool udm_nudr_dr_handle_subscription_provisioned(
         OpenAPI_access_and_mobility_subscription_data_free(
                 sendmsg.AccessAndMobilitySubscriptionData);
         break;
+
+    CASE(OGS_SBI_RESOURCE_NAME_SMS_DATA)
+        if (!recvmsg->SmsSubscriptionData) {
+            ogs_sbi_server_send_error(stream, OGS_SBI_HTTP_STATUS_INTERNAL_SERVER_ERROR,
+                    recvmsg, "Missing SMS subscription data", udm_ue->supi, NULL);
+            return false;
+        }
+        memset(&sendmsg, 0, sizeof(sendmsg));
+        sendmsg.SmsSubscriptionData = recvmsg->SmsSubscriptionData;
+        response = ogs_sbi_build_response(&sendmsg, OGS_SBI_HTTP_STATUS_OK);
+        ogs_assert(response);
+        return ogs_sbi_server_send_response(stream, response);
+
+    CASE(OGS_SBI_RESOURCE_NAME_SMS_MNG_DATA)
+        if (!recvmsg->SmsManagementSubscriptionData) {
+            ogs_sbi_server_send_error(stream, OGS_SBI_HTTP_STATUS_INTERNAL_SERVER_ERROR,
+                    recvmsg, "Missing SMS subscription data", udm_ue->supi, NULL);
+            return false;
+        }
+        memset(&sendmsg, 0, sizeof(sendmsg));
+        sendmsg.SmsManagementSubscriptionData = recvmsg->SmsManagementSubscriptionData;
+        response = ogs_sbi_build_response(&sendmsg, OGS_SBI_HTTP_STATUS_OK);
+        ogs_assert(response);
+        return ogs_sbi_server_send_response(stream, response);
 
     CASE(OGS_SBI_RESOURCE_NAME_SMF_SELECTION_SUBSCRIPTION_DATA)
         OpenAPI_smf_selection_subscription_data_t *SmfSelectionSubscriptionData;

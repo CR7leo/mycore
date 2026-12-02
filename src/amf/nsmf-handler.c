@@ -324,8 +324,10 @@ int amf_nsmf_pdusession_handle_update_sm_context(
                                 ogs_expect(r == OGS_OK);
                                 ogs_assert(r != OGS_ERROR);
 
-                                AMF_UE_CLEAR_N2_TRANSFER(amf_ue,
-                                        pdu_session_resource_setup_request);
+                                if (!amf_ue->sms_xact) {
+                                    AMF_UE_CLEAR_N2_TRANSFER(amf_ue,
+                                            pdu_session_resource_setup_request);
+                                }
                             }
                         } else {
                             ogs_warn("[%s] RAN-NG Context has already "

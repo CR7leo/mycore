@@ -165,6 +165,113 @@ int ogs_dbi_update_sqn(char *supi, uint64_t sqn)
     return rv;
 }
 
+int ogs_dbi_get_smsf(const char *imsi, char **json)
+{
+    bson_t *query = BCON_NEW("imsi", BCON_UTF8(imsi), "sms_over_nas", BCON_BOOL(true));
+    bson_t *opts = BCON_NEW("projection", "{", "smsf_registration", BCON_INT32(1), "}");
+    mongoc_cursor_t *cursor = mongoc_collection_find_with_opts(
+            ogs_mongoc()->collection.subscriber, query, opts, NULL);
+    const bson_t *doc;
+    bson_iter_t iter;
+    bson_error_t error;
+    int rv = OGS_NOTFOUND;
+    *json = NULL;
+    if (mongoc_cursor_next(cursor, &doc) &&
+            bson_iter_init_find(&iter, doc, "smsf_registration") && BSON_ITER_HOLDS_UTF8(&iter)) {
+        *json = ogs_strdup(bson_iter_utf8(&iter, NULL));
+        rv = *json ? OGS_OK : OGS_ERROR;
+    }
+    if (mongoc_cursor_error(cursor, &error)) rv = OGS_ERROR;
+    mongoc_cursor_destroy(cursor);
+    bson_destroy(opts);
+    bson_destroy(query);
+    return rv;
+}
+
+/* Store the registration atomically on the existing subscriber record. */
+int ogs_dbi_set_smsf(const char *imsi, const char *registration, int64_t generation)
+{
+    bson_t query = BSON_INITIALIZER, update = BSON_INITIALIZER, fields, reply;
+    bson_iter_t iter;
+    bson_error_t error;
+    int rv = OGS_ERROR;
+
+    BSON_APPEND_UTF8(&query, "imsi", imsi);
+    if (registration)
+        BSON_APPEND_BOOL(&query, "sms_over_nas", true);
+    if (generation) {
+        bson_t options, entry, limit;
+        BSON_APPEND_ARRAY_BEGIN(&query, "$or", &options);
+        BSON_APPEND_DOCUMENT_BEGIN(&options, "0", &entry);
+        BSON_APPEND_DOCUMENT_BEGIN(&entry, "smsf_generation", &limit);
+        BSON_APPEND_BOOL(&limit, "$exists", false);
+        bson_append_document_end(&entry, &limit);
+        bson_append_document_end(&options, &entry);
+        BSON_APPEND_DOCUMENT_BEGIN(&options, "1", &entry);
+        BSON_APPEND_DOCUMENT_BEGIN(&entry, "smsf_generation", &limit);
+        BSON_APPEND_INT64(&limit, "$lt", generation);
+        bson_append_document_end(&entry, &limit);
+        bson_append_document_end(&options, &entry);
+        BSON_APPEND_DOCUMENT_BEGIN(&options, "2", &entry);
+        BSON_APPEND_INT64(&entry, "smsf_generation", generation);
+        if (registration)
+            BSON_APPEND_UTF8(&entry, "smsf_registration", registration);
+        else {
+            BSON_APPEND_DOCUMENT_BEGIN(&entry, "smsf_registration", &limit);
+            BSON_APPEND_BOOL(&limit, "$exists", false);
+            bson_append_document_end(&entry, &limit);
+        }
+        bson_append_document_end(&options, &entry);
+        bson_append_array_end(&query, &options);
+    } else {
+        bson_t absent;
+        BSON_APPEND_DOCUMENT_BEGIN(&query, "smsf_generation", &absent);
+        BSON_APPEND_BOOL(&absent, "$exists", false);
+        bson_append_document_end(&query, &absent);
+    }
+    if (generation || registration) {
+        BSON_APPEND_DOCUMENT_BEGIN(&update, "$set", &fields);
+        if (generation)
+            BSON_APPEND_INT64(&fields, "smsf_generation", generation);
+        if (registration)
+            BSON_APPEND_UTF8(&fields, "smsf_registration", registration);
+        bson_append_document_end(&update, &fields);
+    }
+    if (!registration) {
+        BSON_APPEND_DOCUMENT_BEGIN(&update, "$unset", &fields);
+        BSON_APPEND_UTF8(&fields, "smsf_registration", "");
+        bson_append_document_end(&update, &fields);
+    }
+    if (mongoc_collection_update_one(ogs_mongoc()->collection.subscriber,
+                &query, &update, NULL, &reply, &error)) {
+        rv = bson_iter_init_find(&iter, &reply, "matchedCount") &&
+            bson_iter_as_int64(&iter) ? OGS_OK : OGS_NOTFOUND;
+    }
+    if (rv == OGS_NOTFOUND) {
+        bson_t identity = BSON_INITIALIZER, opts = BSON_INITIALIZER, projection;
+        const bson_t *doc;
+        BSON_APPEND_UTF8(&identity, "imsi", imsi);
+        BSON_APPEND_DOCUMENT_BEGIN(&opts, "projection", &projection);
+        BSON_APPEND_INT32(&projection, "smsf_generation", 1);
+        bson_append_document_end(&opts, &projection);
+        mongoc_cursor_t *cursor = mongoc_collection_find_with_opts(
+            ogs_mongoc()->collection.subscriber, &identity, &opts, NULL);
+        if (mongoc_cursor_next(cursor, &doc) &&
+            bson_iter_init_find(&iter, doc, "smsf_generation") &&
+            bson_iter_as_int64(&iter) >= generation)
+            rv = OGS_RETRY;
+        else if (mongoc_cursor_error(cursor, NULL))
+            rv = OGS_ERROR;
+        mongoc_cursor_destroy(cursor);
+        bson_destroy(&opts);
+        bson_destroy(&identity);
+    }
+    bson_destroy(&reply);
+    bson_destroy(&update);
+    bson_destroy(&query);
+    return rv;
+}
+
 int ogs_dbi_update_imeisv(char *supi, char *imeisv)
 {
     int rv = OGS_OK;
@@ -392,6 +499,8 @@ int ogs_dbi_subscription_data(char *supi,
             subscription_data->imsi =
                 ogs_strndup(utf8, ogs_min(length, OGS_MAX_IMSI_BCD_LEN) + 1);
             ogs_assert(subscription_data->imsi);
+        } else if (!strcmp(key, "sms_over_nas") && BSON_ITER_HOLDS_BOOL(&iter)) {
+            subscription_data->sms_over_nas = bson_iter_bool(&iter);
         } else if (!strcmp(key, OGS_ACCESS_RESTRICTION_DATA_STRING) &&
             BSON_ITER_HOLDS_INT32(&iter)) {
             subscription_data->access_restriction_data =

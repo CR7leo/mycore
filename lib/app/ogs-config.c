@@ -229,6 +229,8 @@ int ogs_app_parse_global_conf(ogs_yaml_iter_t *parent)
                 } else if (!strcmp(parameter_key, "no_nssf")) {
                     global_conf.parameter.no_nssf =
                         ogs_yaml_iter_bool(&parameter_iter);
+                } else if (!strcmp(parameter_key, "sms_over_nas")) {
+                    global_conf.parameter.sms_over_nas = ogs_yaml_iter_bool(&parameter_iter);
                 } else if (!strcmp(parameter_key, "no_bsf")) {
                     global_conf.parameter.no_bsf =
                         ogs_yaml_iter_bool(&parameter_iter);
